@@ -73,8 +73,14 @@ A continuous session stops after exactly the selected number of **confirmed game
 tab/focus/scene failures retain the existing safety stop. The single-run button still stops after one.
 
 For each saved round, the extension keeps compact control statistics (tracking losses,
-reacquisitions, reversal suppression, timing percentiles, pulse overshoots, and a bounded
-12-decision tail) in `chrome.storage.local`. Full frame streams and videos are never
+reacquisitions, the representative first-rejection stage for each missed head,
+reversal suppression, timing percentiles, pulse overshoots, and a bounded
+12-decision tail) in `chrome.storage.local`. It also retains counts of window
+blur/focus, hidden-document changes, Chrome tab/window changes, and unexpected
+debugger detach, plus a bounded eight-event focus timeline for each round.
+These summaries are recorded automatically when **판별 결과 자동 저장** is enabled;
+the optional detailed frame CSV and focus JSON exports remain troubleshooting tools.
+No extra screen captures or continuous high-frequency focus polling are required. Full frame streams and videos are never
 automatically archived. Up to 2,000 records and up to 4 MiB of score crops are permitted;
 if the crop quota is reached, the summary is retained but the crop is omitted. No existing
 record is silently deleted. Export the complete history with **판 기록 CSV 내보내기**.
