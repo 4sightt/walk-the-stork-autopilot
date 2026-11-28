@@ -263,7 +263,7 @@ function contentHarness(options = {}) {
     createTracker: () => ({ find: pixels => pixels.hasHead ? { x: options.headX ?? 0.57, y: 0.49 } : null })
   };
   load('content.js', {
-    document, innerWidth: 640, innerHeight: 450, window: { addEventListener() {} },
+    document, innerWidth: 640, innerHeight: 450, window: { scrollX: 12, scrollY: 30, addEventListener() {} },
     location: { origin: 'https://waflash.org', pathname: '/2825' },
     crypto: { randomUUID: () => 'test-session' },
     Date: { now: () => now },
@@ -300,6 +300,7 @@ function contentHarness(options = {}) {
     setPlayer: point => { player = point; },
     setBodyAvailable: enabled => { bodyAvailable = enabled; },
     setPoseX: x => { poseX = x; },
+    layout: () => message('STORK_LAYOUT'),
     authorize: command => message('STORK_AUTHORIZE', { command }),
     time: () => now,
     key(type, code, time, isTrusted = true) {
@@ -312,12 +313,13 @@ function contentHarness(options = {}) {
       controls.get('exportTrace').click();
       return exportBlob?.text();
     },
-    async see(next, advance = 100, track = true, input) {
+    async see(next, advance = 100, track = true, input, captureSource) {
       screen = next;
       hasHead = track;
       now += advance;
       const { geometry } = await message('STORK_LAYOUT');
-      return message('STORK_FRAME', { geometry, capturedAt: now - 12, captureDoneAt: now - 3, frame: 'AA==', input });
+      return message('STORK_FRAME', { geometry, capturedAt: now - 12, captureDoneAt: now - 3,
+        frame: 'AA==', input, captureSource });
     }
   };
 }
@@ -444,6 +446,31 @@ test('center damping exports changed pulse lengths and restores ordinary head fa
   assert.equal(run.mode, 'damped');
   assert.equal(run.dampedPulses, 1);
   assert.equal(run.tail.dampedPulses, 1);
+});
+
+test('fast feedback requests a stream only during the walk and uses the damped controller', async () => {
+  const game = contentHarness({ mode: 'fast', bodyAvailable: true });
+  game.press('continuous');
+  assert.equal((await game.layout()).stream, undefined);
+  game.setPoseX(0.508);
+  await game.see('walking', 100, true, undefined, 'screenshot');
+  const { stream } = await game.layout();
+  assert.equal(stream.scrollX, 12);
+  assert.equal(stream.scrollY, 30);
+  await game.see('walking', 100, true, undefined, 'stream');
+  game.setPoseX(0.551);
+  const brake = await game.see('walking', 100, true, undefined, 'stream');
+  assert.equal(brake.unshapedHoldMs, 47);
+  assert.equal(brake.holdMs, 35);
+  await game.see('over');
+  assert.equal((await game.see('over')).command, 'retry');
+  assert.equal((await game.layout()).stream, undefined);
+  game.finish('사용자 정지');
+  const { analyzeCsv } = require('../scripts/analyze-balance.js');
+  const [run] = analyzeCsv(await game.export());
+  assert.equal(run.captureSources.stream.n, 2);
+  assert.equal(run.captureSources.stream.median, 9);
+  assert.equal(run.decisionIntervalMs.median, 100);
 });
 
 test('one start sends Space once per confirmed prompt and retries confirmed game over', async () => {
@@ -580,6 +607,7 @@ function debuggerHarness(input, authorization) {
       },
       debugger: {
         onDetach: event('detached'),
+        onEvent: event('debugger-event'),
         attach: async () => { log.push('attach'); },
         detach: async () => { log.push('detach'); },
         async sendCommand(target, method, params) {
@@ -633,6 +661,7 @@ test('Chrome debugger arrow pulses include timing and unique IDs', async () => {
       tabs: { onActivated: listeners(), onUpdated: listeners(), onRemoved: listeners() },
       debugger: {
         onDetach: listeners(),
+        onEvent: listeners(),
         sendCommand: async (_, method, params) => { events.push({ method, ...params }); }
       }
     },

@@ -36,7 +36,8 @@
     '<option value="head" selected>기존 머리 위치 (기준)</option>',
     '<option value="pose">머리·몸통 기울기 (시험)</option>',
     '<option value="distance">장거리 · 선제 제동 (시험)</option>',
-    '<option value="damped">장거리 · 중심 감쇠 (시험)</option></select></div>',
+    '<option value="damped">장거리 · 중심 감쇠 (시험)</option>',
+    '<option value="fast">장거리 · 실시간 관측 (시험)</option></select></div>',
     '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
@@ -50,10 +51,11 @@
   };
   const modeLabels = {
     head: '머리 위치 기준', pose: '몸통 기울기 시험',
-    distance: '장거리 선제 제동 시험', damped: '장거리 중심 감쇠 시험'
+    distance: '장거리 선제 제동 시험', damped: '장거리 중심 감쇠 시험',
+    fast: '장거리 실시간 관측 시험'
   };
   const createPoseController = mode => policy.create({
-    earlyBrake: mode === 'distance', centerDamping: mode === 'damped'
+    earlyBrake: mode === 'distance', centerDamping: mode === 'damped' || mode === 'fast'
   });
 
   let run;
@@ -229,6 +231,7 @@
       angle: pose?.angle, reference: pose?.reference, pseudoX: pose?.signal?.x,
       baselineForecast: decision.baselineForecast, poseForecast: decision.poseForecast,
       captureDoneAt: message.captureDoneAt, decisionAt, frameIntervalMs,
+      captureSource: message.captureSource,
       ...pulse,
       ...(decision.controllerVersion ? diagnostics.decisionFields(decision) : {})
     });
@@ -468,7 +471,10 @@
       if (document.hidden || s.cancelled) sendResponse(stopWith('게임 탭 비활성화'));
       else {
         const { geometry, player } = layout();
-        sendResponse({ geometry, player: !!player });
+        const stream = s.controlMode === 'fast' && s.walking
+          ? { scrollX: window.scrollX, scrollY: window.scrollY, changedAt: layoutChange }
+          : undefined;
+        sendResponse({ geometry, player: !!player, stream });
       }
     } else if (message.type === 'STORK_AUTHORIZE') {
       sendResponse(authorize(s, message.command));

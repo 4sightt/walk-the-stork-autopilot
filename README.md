@@ -49,6 +49,8 @@ The CSV marks interventions as `reversal-brake`. Use the actual distance on the 
 
 **장거리 · 중심 감쇠 (시험)** adds pulse shaping to the early-braking strategy. When the torso is close to upright and moving quickly, the controller uses the measured speed to shorten a pulse that opposes that motion. It keeps the usual pulse for a large lean or a gap in torso tracking. The CSV records the original requested duration in `unshapedHoldMs` when damping changes the pulse. Compare actual game-over distance with **장거리 · 선제 제동 (시험)** to evaluate this option.
 
+**장거리 · 실시간 관측 (시험)** runs the center-damping controller on fresh frames from Chrome's [DevTools screencast](https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-startScreencast) during each walk. Frames must match the viewport and follow the last key release. The extension takes a regular screenshot when a fresh frame is unavailable, and during the start and retry screens.
+
 ## Diagnose balance failures
 
 Open **진단** to see the head, torso, measured angle, reference angle and active signal. After stopping, select **진단 CSV 내보내기** to download up to 2,400 recent frame and round-event rows. The buffer lives in page memory, so export before starting another session or reloading.
@@ -56,7 +58,7 @@ Open **진단** to see the head, torso, measured angle, reference angle and acti
 Run `node scripts/analyze-balance.js path/to/diagnostics.csv` to summarize each round. Add `--json` for timing distributions, outward-lean episodes, motion after pulses, opposite swings and suppression counts. The last-five-second window ends at the last decision. A separate field gives the time from that decision to the confirmed game-over screen or session stop. The physical fall can occur between observations.
 
 - `requestedAction` gives the direction before suppression. `decisionReason` identifies a correction, cooldown, coast, deadzone or early reversal brake. The analysis counts suppression of a nonzero request separately. Missing observations keep the corresponding decision fields empty.
-- `t` and `captureDoneAt` bound screenshot acquisition. Chrome command send and acknowledgement times are separate from matching trusted key events on the canvas. A blank event time means no unique match. Canvas events establish browser delivery.
+- For a screenshot, `t` is the acquisition request time. For a streamed frame, `t` is the frame swap time. `captureDoneAt` records when the frame reaches the extension. The analyzer groups these timings by `captureSource` and reports the decision interval separately. Chrome command send and acknowledgement times are separate from matching trusted key events on the canvas. A blank event time means no unique match. Canvas events establish browser delivery.
 - The script screens for a 0.45 rad torso deviation or an 0.08 normalized head deviation, and uses outward speed thresholds of 0.40 rad/s and 0.10 normalized widths/s respectively. It reports opposite swings within 500 ms and skips derivatives across tracking gaps. These thresholds flag observations for review. Timing and motion alone cannot attribute a fall to a pulse.
 - Earlier exports still work. Missing input clocks, suppression reasons, and round-end events limit what can be inferred from those files.
 

@@ -10,7 +10,7 @@
     'requestedAction', 'decisionReason', 'estimatedAcceleration', 'responseSamples',
     'meanSignedResponse', 'observedDeltaV',
     'pulseId', 'pulseDecisionT', 'pulseAction', 'keyDownSentAt', 'keyDownAckAt',
-    'keyUpSentAt', 'keyUpAckAt', 'keyDownEventAt', 'keyUpEventAt', 'unshapedHoldMs'
+    'keyUpSentAt', 'keyUpAckAt', 'keyDownEventAt', 'keyUpEventAt', 'unshapedHoldMs', 'captureSource'
   ];
 
   function encode(value) {

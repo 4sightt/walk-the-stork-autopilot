@@ -2,6 +2,9 @@
 
 // The debugger is attached only to a visible, explicitly started game tab.
 const sessions = new Map();
+const streamMinIntervalMs = 65;
+const streamMaxAgeMs = 45;
+const streamWaitMs = 35;
 const keys = {
   ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 },
   ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
@@ -99,6 +102,67 @@ async function execute(s, reply, decisionT) {
   return null;
 }
 
+async function setScreencast(s, wanted) {
+  if (wanted && !s.cast && !s.castUnavailable) {
+    s.cast = {};
+    s.castCommand = send(s, 'Page.startScreencast', {
+      format: 'jpeg', quality: 83, maxWidth: 1100, everyNthFrame: 1
+    }).catch(() => {
+      s.cast = null;
+      s.castUnavailable = true;
+    });
+    await s.castCommand;
+  } else if (!wanted && s.cast) {
+    s.cast = null;
+    s.castCommand = send(s, 'Page.stopScreencast').catch(() => {});
+    await s.castCommand;
+  }
+}
+
+function matchesViewport(metadata, layout) {
+  const { width, height } = layout.geometry.viewport;
+  return Math.abs(metadata.deviceWidth / metadata.deviceHeight / (width / height) - 1) <= 0.015 &&
+    Math.abs(metadata.pageScaleFactor - 1) <= 0.01 && Math.abs(metadata.offsetTop) <= 1 &&
+    Math.abs(metadata.scrollOffsetX - layout.stream.scrollX) <= 1 &&
+    Math.abs(metadata.scrollOffsetY - layout.stream.scrollY) <= 1;
+}
+
+async function waitForStreamFrame(s, layout) {
+  // Preserve the controller's minimum velocity interval and observe a
+  // completed pulse before making another decision.
+  const earliest = Math.max((s.lastFrameAt ?? 0) + streamMinIntervalMs,
+    s.lastInput?.keyUpAt ?? 0, layout.stream.changedAt + 1);
+  await delay(s, earliest - Date.now());
+  const until = Date.now() + streamWaitMs;
+  while (!s.abort.signal.aborted) {
+    const now = Date.now();
+    const frame = s.cast?.latest;
+    if (!s.cast || (frame && !matchesViewport(frame.metadata, layout))) return null;
+    if (frame && frame.capturedAt >= earliest && now - frame.capturedAt <= streamMaxAgeMs) {
+      return { frame: frame.data, capturedAt: frame.capturedAt,
+        captureDoneAt: frame.receivedAt, captureSource: 'stream' };
+    }
+    if (now >= until) break;
+    await delay(s, Math.min(8, until - now));
+  }
+  return null;
+}
+
+async function captureFrame(s, layout) {
+  const visible = !!layout?.geometry && !layout.player;
+  await setScreencast(s, visible && !!layout.stream);
+  if (s.cast) {
+    const fresh = await waitForStreamFrame(s, layout);
+    if (fresh) return fresh;
+  }
+  const capturedAt = Date.now();
+  if (!visible || s.abort.signal.aborted) return { capturedAt };
+  const capture = await send(s, 'Page.captureScreenshot', {
+    format: 'jpeg', quality: 85, fromSurface: true, captureBeyondViewport: false
+  });
+  return { frame: capture.data, capturedAt, captureDoneAt: Date.now(), captureSource: 'screenshot' };
+}
+
 function close(s, reason) {
   if (s.closing) return s.closing;
   s.abort.abort();
@@ -106,7 +170,9 @@ function close(s, reason) {
     await s.setup?.catch(() => {});
     // Each in-flight press or click attempts its matching release before detach.
     const input = await s.input?.catch(() => null) || s.lastInput;
+    await s.castCommand;
     if (s.attached) {
+      await setScreencast(s, false);
       s.attached = false;
       await chrome.debugger.detach(s.target).catch(() => {});
     }
@@ -125,19 +191,12 @@ async function loop(s) {
         await close(s, layout.reason);
         return;
       }
-      const capturedAt = Date.now();
-      let frame;
-      let captureDoneAt;
-      if (layout?.geometry && !layout.player) {
-        const capture = await send(s, 'Page.captureScreenshot', {
-          format: 'jpeg', quality: 85, fromSurface: true, captureBeyondViewport: false
-        });
-        captureDoneAt = Date.now();
-        frame = capture.data;
-      }
+      const capture = await captureFrame(s, layout);
       if (s.abort.signal.aborted) break;
+      const { capturedAt } = capture;
+      if (capture.frame) s.lastFrameAt = capturedAt;
       const reply = await message(s, 'STORK_FRAME', {
-        frame, capturedAt, captureDoneAt, geometry: layout?.geometry, input: s.lastInput
+        ...capture, geometry: layout?.geometry, input: s.lastInput
       });
       if (s.abort.signal.aborted) break;
       if (reply?.stop) {
@@ -197,6 +256,18 @@ chrome.debugger.onDetach.addListener(({ tabId }, reason) => {
   if (!s || !s.attached) return;
   s.attached = false;
   void close(s, '디버거 연결 종료 · ' + reason);
+});
+
+chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+  const s = sessions.get(tabId);
+  if (method !== 'Page.screencastFrame' || !s?.cast || s.abort.signal.aborted) return;
+  const { data, metadata, sessionId } = params;
+  const receivedAt = Date.now();
+  void send(s, 'Page.screencastFrameAck', { sessionId }).catch(() => {});
+  const capturedAt = Math.round(metadata?.timestamp * 1000);
+  if (!data || !Number.isFinite(capturedAt) || capturedAt > receivedAt ||
+      capturedAt <= (s.cast.latest?.capturedAt ?? 0)) return;
+  s.cast.latest = { data, metadata, receivedAt, capturedAt };
 });
 
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {

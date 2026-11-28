@@ -191,6 +191,10 @@ function analyzeRun(id, rows) {
   const start = lastTrackT === null ? Infinity : lastTrackT - tailMs;
   const tail = rows.filter(row => number(row, 't') >= start && number(row, 't') <= lastTrackT);
   const tailDecisions = tail.filter(row => number(row, 'action') !== null);
+  const captureSources = Object.fromEntries(['stream', 'screenshot'].map(source => [
+    source, distribution(decisions.filter(row => row.captureSource === source)
+      .map(row => span(number(row, 'captureDoneAt'), number(row, 't'))))
+  ]));
   const pulseByDecision = new Map(rows.flatMap(row => {
     const t = number(row, 'pulseDecisionT');
     return t === null ? [] : [[t, row]];
@@ -266,6 +270,9 @@ function analyzeRun(id, rows) {
     requested: directions(decisions, 'action'),
     reversalBrakes: decisions.filter(row => row.decisionReason === 'reversal-brake').length,
     dampedPulses: decisions.filter(row => number(row, 'unshapedHoldMs') !== null).length,
+    captureSources,
+    decisionIntervalMs: distribution(decisions.map((row, i) =>
+      span(number(row, 'decisionAt'), number(decisions[i - 1], 'decisionAt')))),
     holdRequestedMs: distribution(decisions.filter(row => number(row, 'action')).map(row => number(row, 'holdMs'))),
     horizonMs: distribution(decisions.map(row => number(row, 'latencyMs'))),
     tail: {
@@ -306,8 +313,8 @@ function analyzeCsv(source) {
 function report(file, runs) {
   const lines = [
     file,
-    '| Run | End | Tracked s | Rows | L/R decisions | Tail L/R pulses | Median DOM hold ms | Pose peak rad | Pose peak rad/s | Danger neutral (cooldown/coast/deadzone/unknown) | Mode switches | Early brakes (run/tail) | Damped pulses (run/tail) |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
+    '| Run | End | Tracked s | Rows | L/R decisions | Tail L/R pulses | Median DOM hold ms | Pose peak rad | Pose peak rad/s | Danger neutral (cooldown/coast/deadzone/unknown) | Mode switches | Early brakes (run/tail) | Damped pulses (run/tail) | Stream decisions | Median decision interval ms |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
   ];
   for (const run of runs) {
     const { tail } = run;
@@ -320,7 +327,8 @@ function report(file, runs) {
       tail.posePeakRad ?? '—', tail.poseSpeedPeakRadPerSec ?? '—',
       tail.neutral.danger + ' (' + [reasons.cooldown, reasons.coast, reasons.deadzone, reasons.unclassified].join('/') + ')',
       tail.modeSwitches, run.reversalBrakes + '/' + tail.reversalBrakes,
-      run.dampedPulses + '/' + tail.dampedPulses
+      run.dampedPulses + '/' + tail.dampedPulses,
+      run.captureSources.stream.n, run.decisionIntervalMs.median ?? '—'
     ].join(' | ') + ' |');
   }
   return lines.join('\n');
