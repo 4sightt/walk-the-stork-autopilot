@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.1.0",
-  "description": "Screen-based left/right balance controller for Walk the Stork on Waflash.",
+  "version": "0.2.0",
+  "description": "Waflash game start, visual balance control and optional automatic retry.",
   "permissions": [
     "debugger"
   ],
