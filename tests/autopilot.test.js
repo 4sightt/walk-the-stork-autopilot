@@ -377,7 +377,7 @@ test('Chrome debugger arrow pulses include timing and unique IDs', async () => {
       }
     },
     Date: { now: () => (clock += 22) },
-    setTimeout: fn => { fn(); return 1; },
+    setTimeout: fn => { Promise.resolve().then(fn); return 1; },
     clearTimeout() {}
   };
   vm.runInNewContext(source + '\nglobalThis.__testPress = press;', scope);
