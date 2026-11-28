@@ -396,3 +396,26 @@ test('selected controller is used for an entire run and completion is counted lo
   assert.equal(metrics.snapshot().policies.baseline.completed, 1);
   assert.equal(metrics.snapshot().policies.predictive.completed, 0);
 });
+
+
+test('20-run A/B schedule assigns ten runs per policy without contaminating baseline', () => {
+  const sequence = Array.from({ length: 20 }, (_, index) => policy.assignedMode(index));
+  assert.deepEqual(sequence.slice(0, 5), Array(5).fill('baseline'));
+  assert.deepEqual(sequence.slice(5, 15), Array(10).fill('predictive'));
+  assert.deepEqual(sequence.slice(15), Array(5).fill('baseline'));
+  assert.throws(() => policy.assignedMode(20), /ABBA index/);
+});
+
+test('A/B continuous mode records its first run under the baseline policy', async () => {
+  const metrics = load('metrics.js').__storkAutopilotMetrics;
+  const game = contentHarness({ mode: 'abba20', metrics });
+  game.press('continuous');
+  await game.see('walking');
+  await game.see('walking');
+  await game.see('over');
+  const retry = await game.see('over');
+  assert.equal(retry.command, 'retry');
+  assert.equal(metrics.snapshot().policies.baseline.completed, 1);
+  assert.equal(metrics.snapshot().policies.predictive.completed, 0);
+  assert.equal(game.count(), '완료한 판 1');
+});
