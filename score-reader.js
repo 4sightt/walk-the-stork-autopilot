@@ -79,11 +79,48 @@
     return { dark, found: found.sort((a, b) => a.x0 - b.x0) };
   }
 
+  let fontReference;
+  function referenceDigits() {
+    if (fontReference) return fontReference;
+    fontReference = reference.slice();
+    // The Flash score is normally rendered with smooth sans-serif strokes.
+    // Generate font candidates using the same Chrome Canvas engine as the
+    // captured pixels, while retaining the portable 5x7 fallback for tests.
+    if (typeof document === 'undefined' || !document.createElement) return fontReference;
+    try {
+      const sample = document.createElement('canvas');
+      sample.width = W;
+      sample.height = H;
+      const ctx = sample.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return fontReference;
+      for (const family of ['Arial', 'Tahoma', 'Verdana', 'sans-serif']) {
+        for (const digit of Object.keys(glyphs)) {
+          ctx.fillStyle = 'white';
+          ctx.fillRect(0, 0, W, H);
+          ctx.font = 'normal 96px ' + family;
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillStyle = 'black';
+          ctx.fillText(digit, 30, 120);
+          const { dark, found } = components(ctx.getImageData(0, 0, W, H).data);
+          const box = found.find(c => c.height >= 45 && c.height <= 110 && c.x0 < 120);
+          if (box) fontReference.push({ digit, bits: features(dark, box) });
+        }
+      }
+    } catch (_) {
+      // Unavailable Canvas glyph sampling must never interrupt a walk.
+    }
+    return fontReference;
+  }
+
   function digitOf(dark, box) {
     const values = features(dark, box);
-    const ranked = reference.map(({ digit, bits }) => ({
-      digit, diff: values.reduce((score, value, i) => score + Math.abs(value - bits[i]), 0) / bits.length
-    })).sort((a, b) => a.diff - b.diff);
+    const perDigit = new Map();
+    for (const { digit, bits } of referenceDigits()) {
+      const diff = values.reduce((score, value, i) => score + Math.abs(value - bits[i]), 0) / bits.length;
+      if (diff < (perDigit.get(digit) ?? Infinity)) perDigit.set(digit, diff);
+    }
+    const ranked = [...perDigit].map(([digit, diff]) => ({ digit, diff }))
+      .sort((a, b) => a.diff - b.diff);
     if (ranked[0].diff > .20 || ranked[1].diff - ranked[0].diff < .055) return null;
     return ranked[0];
   }
