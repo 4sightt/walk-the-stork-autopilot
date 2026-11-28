@@ -8,7 +8,7 @@
     'scoreScreen', 'bestDistanceM', 'scoreReadStatus', 'frames', 'headMisses',
     'headReacquires', 'bodyMisses', 'reversalsBlocked', 'velocityJumps', 'headRechecks',
     'pulseCount', 'measuredPulses', 'overshoot10ms', 'maxGapMs', 'decisionGapP90Ms',
-    'pulseAbsErrorP90Ms'
+    'pulseAbsErrorP90Ms', 'tailJson'
   ];
 
   function parseDistance(value) {
@@ -92,7 +92,8 @@
     let bestDistanceM = null;
     return '\ufeff' + [columns.join(','), ...records.map(record => {
       bestDistanceM = withVerifiedDistance(bestDistanceM, record);
-      const row = { ...record, ...(record.metrics || {}), bestDistanceM };
+      const row = { ...record, ...(record.metrics || {}), bestDistanceM,
+        tailJson: Array.isArray(record.metrics?.tail) ? JSON.stringify(record.metrics.tail) : '' };
       for (const key of ['startedAt', 'endedAt']) {
         if (row[key] != null) row[key] = new Date(row[key]).toISOString();
       }
