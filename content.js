@@ -5,6 +5,7 @@
   if (location.origin !== 'https://waflash.org' || !/^\/2825\/?$/.test(location.pathname)) return;
   const vision = globalThis.__storkAutopilotVision;
   const policy = globalThis.__storkAutopilotCore;
+  const poseVision = globalThis.__storkAutopilotPose;
   const canvas = document.createElement('canvas');
   canvas.width = vision.width;
   canvas.height = vision.height;
@@ -26,9 +27,14 @@
     'button:disabled{opacity:.42;cursor:default}',
     '#continuous{background:#245e50}#stop{flex:.6;background:#6b3543}',
     'details{color:#c3d3e5}pre{white-space:pre-wrap;margin:5px 0}',
+    'select{flex:1;min-width:0;background:#293a4f;color:#f1f5fa;border:1px solid #6b819a;border-radius:5px;padding:5px}',
     '</style>',
     '<section><h3>Walk the Stork Autopilot</h3>',
     '<p id="status" role="status">자동 시작 대기</p><p id="count"></p>',
+    '<div class="row"><label for="controlMode">제어 방식</label><select id="controlMode">',
+    '<option value="head" selected>기존 머리 위치 (기준)</option>',
+    '<option value="pose">머리·몸통 기울기 (시험)</option></select></div>',
+    '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
     '<details id="details"><summary>진단</summary><pre id="diagnostic"></pre></details></section>'
@@ -54,6 +60,8 @@
     $('count').textContent = '완료한 판 ' + (run?.completed || 0);
     $('single').disabled = $('continuous').disabled = !!run?.active;
     $('stop').disabled = !run?.active || run.cancelled;
+    $('controlMode').disabled = !!run?.active;
+    $('exportTrace').disabled = !!run?.active || !(run?.trace?.length);
     if (!$('details').open || !run) return;
 
     const formatRect = rect => rect && [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(', ');
@@ -64,6 +72,14 @@
       '화면 ' + labels[run.scene] + ' · 경계 ' + (bounds || '—'),
       ...(bounds ? ['캔버스 ' + formatRect(run.geometry.canvasRect)] : []),
       '머리 ' + (head || '—') + ' · 판 내 감지 ' + run.tracked,
+      '방식 ' + (run.controlMode === 'pose' ? '몸통 기울기 시험' : '머리 위치 기준') +
+        ' · 실제 입력 ' + (run.activeSignal || '—'),
+      '몸통 ' + (run.pose?.body
+        ? [run.pose.body.x, run.pose.body.y].map(v=>v.toFixed(3)).join(', ')
+        : '미감지') +
+        ' · 각도 ' + (Number.isFinite(run.pose?.angle) ? run.pose.angle.toFixed(3) : '—') +
+        ' · 기준각 ' + (Number.isFinite(run.pose?.reference) ? run.pose.reference.toFixed(3) : '—'),
+      '관측 데이터 ' + (run.trace?.length || 0) + '프레임',
       '마지막 입력 ' + (input ? input.label + ' · ' + input.ms + 'ms' : '—'),
       ...run.events
     ].join('\n');
@@ -84,10 +100,13 @@
 
   function begin(continuous) {
     if (run?.active || document.hidden) return;
+    const controlMode = $('controlMode').value || 'head';
     const s = {
-      id: crypto.randomUUID(), active: true, cancelled: false, continuous, scene: 'unknown',
+      id: crypto.randomUUID(), active: true, cancelled: false, continuous, controlMode, scene: 'unknown',
       sceneCount: 0, sceneSince: 0, completed: 0, tracked: 0, head: null, geometry: null, input: null,
-      controller: policy.create(), walking: false, pending: null, authorized: null,
+      controller: policy.create(), poseController: policy.create(),
+      poseTracker: poseVision?.createPoseTracker(), pose: null, poseMissing: 0,
+      activeSignal: '—', trace: [], walking: false, pending: null, authorized: null,
       lastHeadAt: 0, lastKnownAt: Date.now(), events: []
     };
     run = s;
@@ -121,6 +140,23 @@
   $('continuous').addEventListener('click', () => begin(true));
   $('stop').addEventListener('click', () => { void stop('사용자 정지'); });
   $('details').addEventListener('toggle', render);
+  $('exportTrace').addEventListener('click', () => {
+    if (!run || run.active || !run.trace.length) return;
+    const columns = ['run','t','mode','signal','headX','headY','bodyX','bodyY',
+      'angle','reference','pseudoX','baselineForecast','poseForecast','action','holdMs'];
+    const rows = run.trace.map(frame =>
+      columns.map(key => Number.isFinite(frame[key]) ? frame[key] : (frame[key] ?? '')).join(','));
+    const csv = [columns.join(','), ...rows].join('\r\n') + '\r\n';
+    const url = URL.createObjectURL(new Blob(['\ufeff',csv], {type:'text/csv;charset=utf-8'}));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'waflash-controller-diagnostics.csv';
+    document.documentElement.appendChild(a);
+    try { a.click(); } finally {
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  });
   $('details').addEventListener('mousedown', event => {
     if (run?.active && event.target.tagName === 'SUMMARY') event.preventDefault();
   });
@@ -228,7 +264,13 @@
       }
       // Hold the previous policy state, but invalidate velocity attribution
       // until a reliable observation arrives again.
-      if (s.walking) s.controller.missing();
+      if (s.walking) {
+        s.controller.missing();
+        s.poseController.missing();
+        s.poseTracker?.missing();
+        s.poseMissing++;
+        s.pose=null;
+      }
       return { status: s.geometry ? '게임 화면 판정 대기' : '게임 영역이 화면에 들어오도록 스크롤하거나 확대 비율을 낮춰 주세요' };
     }
     s.lastKnownAt = now;
@@ -238,21 +280,58 @@
         s.tracked = 0;
         s.lastHeadAt = now;
         s.controller = policy.create();
+        s.poseController = policy.create();
+        s.poseTracker?.reset();
+        s.poseMissing = 0;
+        s.pose = null;
       }
       const last = s.head;
       s.head = tracker.find(image, last);
       if (!s.head) {
         s.controller.missing();
+        s.poseController.missing();
+        s.poseTracker?.missing();
+        s.poseMissing++;
+        s.pose=null;
         if (now - s.lastHeadAt > 4200) return stopWith('황새 추적 소실 후 게임 오버 미확인 · 안전 정지');
         return { status: '황새 추적 또는 게임 오버 확인 중' };
       }
       s.lastHeadAt = now;
       s.tracked++;
+      s.pose = s.controlMode === 'pose'
+        ? s.poseTracker?.observe(image, s.head, capturedAt) ?? null : null;
       if (!last) {
         s.controller.missing();
+        s.poseController.missing();
         return { status: '황새 자세 확인 중' };
       }
-      return { status: '좌우 자동 제어 중', ...s.controller.step(s.head, capturedAt, lastInput) };
+      // Keep the original head-X controller updated even while using the new
+      // pose sensor, so a missing/invalid torso frame can switch back safely.
+      const base = s.controller.step(s.head, capturedAt, lastInput);
+      let selected = base;
+      s.activeSignal='head';
+      let poseDecision=null;
+      if (s.controlMode === 'pose' && s.pose?.signal) {
+        if (s.poseMissing >= 3) s.poseController = policy.create();
+        poseDecision=s.poseController.step(s.pose.signal, capturedAt, lastInput);
+        selected=poseDecision;
+        s.activeSignal='pose';
+        s.poseMissing=0;
+      } else {
+        s.poseController.missing();
+        s.poseMissing++;
+      }
+      s.trace.push({
+        run:s.completed+1,t:capturedAt,mode:s.controlMode,signal:s.activeSignal,
+        headX:s.head.x,headY:s.head.y,bodyX:s.pose?.body?.x,bodyY:s.pose?.body?.y,
+        angle:s.pose?.angle,reference:s.pose?.reference,pseudoX:s.pose?.signal?.x,
+        baselineForecast:base.projected,poseForecast:poseDecision?.projected,
+        action:selected.action,holdMs:selected.holdMs
+      });
+      if(s.trace.length>2400)s.trace.shift();
+      return { status: s.activeSignal === 'pose'
+        ? '몸통 기울기 제어 중' : s.controlMode==='pose'
+          ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected };
     }
 
     // The ready prompt appears before the game accepts the next Space press.

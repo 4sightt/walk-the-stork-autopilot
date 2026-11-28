@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - codex/port-fixed-balance-policy
+      - codex/waflash-body-pose-tracking
   pull_request:
 
 permissions:
@@ -25,3 +26,4 @@ jobs:
           node --check content.js
           node --check background.js
           node --check vision.js
+          node --check pose.js

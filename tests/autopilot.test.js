@@ -163,10 +163,11 @@ test('WAFlash observation adapter matches fixed control equations frame by frame
   assert.ok(adapted.summary().responseSamples >= 3);
 });
 
-function contentHarness() {
+function contentHarness(options = {}) {
   let now = 1000;
   let screen;
   let hasHead = true;
+  let bodyAvailable = !!options.bodyAvailable;
   let player = null;
   let runtimeListener;
   let runId;
@@ -184,7 +185,8 @@ function contentHarness() {
           shadowRoot: {
             getElementById(id) {
               if (!controls.has(id)) {
-                controls.set(id, { addEventListener(event, fn) { this[event] = fn; } });
+                controls.set(id, { value: id === 'controlMode' ? (options.mode || 'head') : undefined,
+                  addEventListener(event, fn) { this[event] = fn; } });
               }
               return controls.get(id);
             }
@@ -208,7 +210,7 @@ function contentHarness() {
     pointOn: () => true,
     retryPoint: vision.retryPoint,
     scene: pixels => pixels.screen,
-    createTracker: () => ({ find: pixels => pixels.hasHead ? { x: 0.57, y: 0.49 } : null })
+    createTracker: () => ({ find: pixels => pixels.hasHead ? { x: options.headX ?? 0.57, y: 0.49 } : null })
   };
   load('content.js', {
     document, innerWidth: 640, innerHeight: 450, window: { addEventListener() {} },
@@ -218,6 +220,14 @@ function contentHarness() {
     atob, Blob,
     createImageBitmap: async () => ({ width: 640, height: 450, close() {} }),
     __storkAutopilotVision: mockVision, __storkAutopilotCore: policy,
+    __storkAutopilotPose: {
+      createPoseTracker: () => ({
+        observe: () => bodyAvailable
+          ? { signal: { x: 0.48, y: 0.49 }, body: { x: 0.49, y: 0.65 },
+              angle: 0.4, reference: 0.6 } : null,
+        missing() {}, reset() {}
+      })
+    },
     chrome: { runtime: {
       sendMessage: async request => { runId = request.id; return { ok: true }; },
       onMessage: { addListener(fn) { runtimeListener = fn; } }
@@ -232,6 +242,7 @@ function contentHarness() {
     press: mode => controls.get(mode).click(),
     count: () => controls.get('count').textContent,
     setPlayer: point => { player = point; },
+    setBodyAvailable: enabled => { bodyAvailable = enabled; },
     authorize: command => message('STORK_AUTHORIZE', { command }),
     async see(next, advance = 100, track = true) {
       screen = next;
@@ -407,4 +418,128 @@ test('Chrome debugger arrow pulses include timing and unique IDs', async () => {
   assert.deepEqual(events.map(event => event.type),
     ['rawKeyDown', 'keyUp', 'rawKeyDown', 'keyUp']);
   assert.ok(source.includes('Math.min(82, Math.max(15,'));
+});
+
+
+function poseFrame(hx=267, hy=130, bx=226, by=202, body=true) {
+  const width=480, height=300;
+  const data=new Uint8ClampedArray(width*height*4).fill(255);
+  if(body){
+    const rx=40, ry=22;
+    for(let y=Math.max(0,by-26);y<Math.min(height,by+26);y++){
+      for(let x=Math.max(0,bx-45);x<Math.min(width,bx+45);x++){
+        const d=Math.hypot((x-bx)/rx,(y-by)/ry);
+        if(d>.87 && d<1.12){
+          const i=4*(y*width+x);
+          data[i]=data[i+1]=data[i+2]=0;
+        }
+      }
+    }
+  }
+  return { data };
+}
+
+test('pose sensor finds enclosed torso and ignores empty screen and unenclosed background', () => {
+  const pose = load('pose.js').__storkAutopilotPose;
+  const head={x:267/480,y:130/300};
+  const body=pose.detectBody(poseFrame(),head);
+  assert.ok(body,'expected white enclosed torso');
+  assert.ok(Math.abs(body.x-226/480)<.015);
+  assert.ok(Math.abs(body.y-202/300)<.015);
+  assert.equal(pose.detectBody(poseFrame(267,130,226,202,false),head),null);
+});
+
+test('pose calibration uses body-relative angle, not camera-relative head X', () => {
+  const tracker=load('pose.js').__storkAutopilotPose.createPoseTracker();
+  const originalHead={x:267/480,y:130/300};
+  let p;
+  for(let i=0;i<6;i++){
+    p=tracker.observe(poseFrame(),originalHead,1000+i*85);
+    if(i<5)assert.equal(p.calibrated,false);
+  }
+  assert.equal(p.calibrated,true);
+  assert.ok(Math.abs(p.signal.x-.54)<.001);
+  // When both head and torso translate by 20 pixels, the relative angle stays
+  // constant even though absolute head X has changed significantly.
+  const translation=tracker.observe(poseFrame(287,130,246,202),
+    {x:287/480,y:130/300},1510);
+  assert.ok(Math.abs(translation.signal.x-.54)<.003);
+  // Tilting only the head right changes the sensed angle and calls for a
+  // corrective left pulse from the unchanged fixed controller.
+  const lean=tracker.observe(poseFrame(330,130,246,202),
+    {x:330/480,y:130/300},1600);
+  assert.ok(lean.signal.x>.56);
+  const controller=policy.create();
+  assert.equal(controller.step(lean.signal,1600).action,-1);
+});
+
+test('pose tracking loss preserves the initial neutral reference until a new run', () => {
+  const tracker=load('pose.js').__storkAutopilotPose.createPoseTracker();
+  const head={x:267/480,y:130/300};
+  let initial;
+  for(let i=0;i<6;i++)initial=tracker.observe(poseFrame(),head,1000+i*90);
+  assert.equal(initial.calibrated,true);
+  const reference=initial.reference;
+  tracker.missing();tracker.missing();tracker.missing();
+  // A different head angle after reacquisition must produce a correction,
+  // not silently become the new target orientation.
+  const shiftedHead={x:310/480,y:130/300};
+  const fresh=tracker.observe(poseFrame(310,130,226,202),shiftedHead,1800);
+  assert.equal(fresh.calibrated,true);
+  assert.equal(fresh.reference,reference);
+  assert.ok(fresh.signal.x>0.57);
+  // A large timestamp gap cannot reset neutral pose either.
+  const delayed=tracker.observe(poseFrame(310,130,226,202),shiftedHead,2500);
+  assert.equal(delayed.reference,reference);
+  // A new game explicitly resets the target to allow a new ready-pose fit.
+  tracker.reset();
+  const newRun=tracker.observe(poseFrame(),head,3000);
+  assert.equal(newRun.calibrated,false);
+  assert.equal(newRun.signal,null);
+});
+
+test('pose calibration restarts after incomplete startup observations', () => {
+  const tracker=load('pose.js').__storkAutopilotPose.createPoseTracker();
+  const head={x:267/480,y:130/300};
+  for(let i=0;i<3;i++)assert.equal(
+    tracker.observe(poseFrame(),head,1000+i*80).calibrated,false
+  );
+  tracker.missing();tracker.missing();tracker.missing();
+  let result;
+  for(let i=0;i<5;i++){
+    result=tracker.observe(poseFrame(),head,1600+i*80);
+    assert.equal(result.calibrated,false);
+  }
+  result=tracker.observe(poseFrame(),head,2000);
+  assert.equal(result.calibrated,true);
+});
+
+test('pose-mode control and head-mode fallback are distinct and safe', async () => {
+  const legacy=policy;
+  const modeHead=legacy.create().step({x:.60,y:.49},1000);
+  const poseHead=legacy.create().step({x:.48,y:.49},1000);
+  assert.equal(modeHead.action,-1);
+  assert.equal(poseHead.action,1);
+  // Both use the retained fixed equations. A sensor loss must use the
+  // continuously updated head controller, not a stale body-angle derivative.
+  const probe=legacy.create();
+  probe.step({x:.57,y:.49},1000);
+  probe.missing();
+  const after=probe.step({x:.57,y:.49},1200);
+  assert.ok(Number.isFinite(after.projected));
+});
+
+
+test('content mode can use body angle then immediately fall back to warmed head control', async () => {
+  const game=contentHarness({mode:'pose',bodyAvailable:true,headX:0.60});
+  game.press('continuous');
+  await game.see('walking');
+  const tilt=await game.see('walking');
+  assert.equal(tilt.action,1,'pose signal should command right');
+  game.setBodyAvailable(false);
+  const fallback=await game.see('walking');
+  assert.equal(fallback.action,-1,'without torso it must use the warm head policy');
+  game.setBodyAvailable(true);
+  const restored=await game.see('walking');
+  assert.equal(restored.action,1,'when body is valid it may resume pose mode');
 });

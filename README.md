@@ -27,6 +27,16 @@ This build uses the established fixed controller formulas with a WAFlash-specifi
 
 The horizontal target is calibrated to the game's ready-pose geometry, **not** optimized against WAFlash distance outcomes. Only the preset target changed; all fixed controller equations remain intact. A different stork graphic or physical response can still require further calibration. Automated start/retry is independent from long-run balance performance.
 
+## Experimental torso-relative tracking
+
+The default balance policy stays the existing **head-position** controller.
+
+The optional **머리·몸통 기울기 (시험)** setting estimates the bird's torso as an enclosed light region below its verified round head. It calculates the head-to-body angle and establishes an initial pose reference from six consecutive accepted observations. The resulting angle deviation is converted to a normalized input for the **same fixed balance controller**, including its braking and reversal logic. Once a run is calibrated, its neutral angle stays fixed across transient detection losses and timestamp gaps; it is cleared only when the next run starts. If the torso cannot be verified, it uses the original head-position input instead. The operator can revert at any time by selecting the default head-position mode before starting another session.
+
+Open **진단** to see the head, torso, measured angle, reference angle and currently active signal. Stop the session and select **진단 CSV 내보내기** to download up to 2,400 recent control observations (stored in page memory only). The CSV is not uploaded or retained across reloads.
+
+**Status:** Body detection and translation invariance were tested on artificial screenshots. They have **not** been verified against real WAFlash video frames or measured run distances. This mode is experimental, and worse performance than the default is possible.
+
 ## Tests
 
 Run `node --test` from the repository root. The tests use synthetic pixels and mocked Chrome messaging for screen classification, tracking, input sequencing, and stop behavior.
