@@ -5,7 +5,10 @@
   const columns = [
     'runId', 'sessionId', 'round', 'extensionVersion', 'controllerVersion', 'mode',
     'startedAt', 'endedAt', 'endType', 'endReason', 'distanceM', 'distanceKind', 'distanceStatus',
-    'scoreScreen', 'bestDistanceM'
+    'scoreScreen', 'bestDistanceM', 'scoreReadStatus', 'frames', 'headMisses',
+    'headReacquires', 'bodyMisses', 'reversalsBlocked', 'velocityJumps', 'headRechecks',
+    'pulseCount', 'measuredPulses', 'overshoot10ms', 'maxGapMs', 'decisionGapP90Ms',
+    'pulseAbsErrorP90Ms'
   ];
 
   function parseDistance(value) {
@@ -26,8 +29,31 @@
     return 'session_stop';
   }
 
+  const maxRounds = 2000;
+  const maxCropBytes = 4 * 1024 * 1024;
+  const maxOneCrop = 160 * 1024;
   function createStore(storage) {
-    const put = record => storage.set({ [prefix + record.runId]: record });
+    async function put(record) {
+      const key = prefix + record.runId;
+      let next = { ...record };
+      const entries = await storage.get(null);
+      const existing = entries[key];
+      if (!existing && Object.keys(entries).filter(name => name.startsWith(prefix)).length >= maxRounds) {
+        throw new Error('로컬 판 기록 2000개 한도 · CSV 백업 후 기록 정리가 필요합니다.');
+      }
+      if (next.evidence) {
+        const existingBytes = Object.entries(entries)
+          .filter(([name]) => name.startsWith(prefix) && name !== key)
+          .reduce((sum, [, item]) => sum + (item?.evidence?.length || 0) * 2, 0);
+        if (next.evidence.length * 2 > maxOneCrop ||
+            existingBytes + next.evidence.length * 2 > maxCropBytes) {
+          delete next.evidence;
+          next.scoreScreen = 'omitted_storage_limit';
+        }
+      }
+      await storage.set({ [key]: next });
+      return next;
+    }
 
     async function list(activeRunIds) {
       const values = await storage.get(null);
@@ -53,7 +79,8 @@
   }
 
   function withVerifiedDistance(best, record) {
-    return record.distanceKind === 'final' && record.distanceStatus === 'manual_verified' &&
+    return record.distanceKind === 'final' &&
+      ['manual_verified', 'auto_verified'].includes(record.distanceStatus) &&
       Number.isFinite(record.distanceM) ? Math.max(best ?? 0, record.distanceM) : best;
   }
 
@@ -65,7 +92,7 @@
     let bestDistanceM = null;
     return '\ufeff' + [columns.join(','), ...records.map(record => {
       bestDistanceM = withVerifiedDistance(bestDistanceM, record);
-      const row = { ...record, bestDistanceM };
+      const row = { ...record, ...(record.metrics || {}), bestDistanceM };
       for (const key of ['startedAt', 'endedAt']) {
         if (row[key] != null) row[key] = new Date(row[key]).toISOString();
       }
