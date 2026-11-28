@@ -1,149 +1,81 @@
 # Walk the Stork Autopilot
 
-A Chrome extension for the **[Walk the Stork game on WAFlash](https://waflash.org/2825)**. It reads the game canvas from screenshots and uses the arrow keys to balance the stork. It can start the game, retry after game over, and continue until stopped.
+A Chrome extension that automatically balances the stork in [Walk the Stork on WAFlash](https://waflash.org/2825). It observes the game canvas, sends left/right keyboard inputs, retries after confirmed game over, and records the results of a bounded series of runs.
 
-## Install / update
+**Current version: v0.4.10** · **Control policy: Stream Wait + Head Recheck**
 
-This is a Chrome extension, not a separate CMD-based controller. The normal Chrome
-installation uses its previously registered folder and extension ID.
+## Install
 
-- For a new installation, download this repository and use
-  `chrome://extensions` → **Developer mode** → **Load unpacked**.
-- To update an existing unpacked installation, first back up the installed
-  folder and any unsaved local records. Switch the repository worktree to the
-  verified release branch, click the existing extension's **Reload** button in
-  `chrome://extensions`, and reload the game tab.
-- The current development build is **v0.4.9**. It has **not** been installed in
-  the user's ordinary Chrome or merged into `main`.
+1. Open this repository's **Code → Download ZIP** menu and extract the files.
+2. In desktop Chrome, open `chrome://extensions` and enable **Developer mode**.
+3. Choose **Load unpacked** and select the folder containing `manifest.json`.
+4. Visit [the game](https://waflash.org/2825) and reload the page.
 
-## Everyday use (v0.4.9)
+**Updating an existing installation:** Keep the original unpacked extension folder so its extension ID and local records remain the same. Update the files in that folder, click **Reload** on its card in `chrome://extensions`, and then reload the game tab. If using GitHub Desktop, verify **Repository → Show in Explorer** opens the same folder registered in Chrome. Back up any unexported runs before replacing files.
 
-1. Open [Walk the Stork](https://waflash.org/2825) in the normal Chrome browser.
-2. The visible policy is fixed to **스트림 대기 · 머리 재검증**. Choose
-   **한 판** or set **연속 주행 판수** (1–100, default 10) and click **연속 주행**.
-3. Each confirmed game-over automatically records **elapsed seconds** (from
-   first observed walking frame to the confirmed game-over frame), end reason,
-   controller statistics, head-rejection counts and bounded focus events,
-   when **기록 자동 저장** is checked.
-4. After the batch stops, click **전체 기록 저장**. A single CSV file contains
-   the prior retained rounds and this batch, each identified by run ID.
-5. Confirm that the CSV is actually present and readable in your download
-   folder. Click the **same button** again and approve the prompt to clear
-   only the matching archived records. **Downloading alone never deletes data**.
-   Interrupted or newly added rounds cannot be silently discarded or confused
-   with the archived snapshot.
-6. The extension keeps the current records locally until you explicitly clear
-   them. Turn off automatic recording only if you do not want that session's
-   results stored. Old history remains in place when the checkbox is off.
+## Use
 
-Distance score OCR and result-screen crops are disabled; **elapsed seconds,
-not estimated metres, are the experiment-performance metric**. No numerical
-distance prediction is recorded. Historic verified-distance columns from older
-builds are retained for backwards-compatible exports only.
+The panel is intentionally minimal and uses English labels:
 
-The game screenshot fallback used for **visual balancing** and the two-frame
-game-over confirmation are still necessary and remain unchanged. Tab changes,
-scene uncertainty and loss of tracking retain the existing safe-stop behavior.
+| Control | Action |
+| --- | --- |
+| **Auto-save Results** | Save one compact record for each round |
+| **Rounds to Run** | Choose 1–100 rounds; defaults to 10 |
+| **Single Run** | Play once and stop |
+| **Continuous Run** | Retry until the configured number of confirmed rounds is reached |
+| **Stop** | Release inputs and stop safely |
+| **Export All Records** | Download the saved run history as one CSV file |
 
-## Balance policy
+The displayed policy is **Stream Wait + Head Recheck** (`crossing-head-recheck`). The experimental legacy modes remain in source for regression and research, but are not offered in the normal panel.
 
-This build uses the established fixed controller formulas with a WAFlash-specific visual target: **gain 8, damping 1.1, target center 0.54, input inversion off**. The controller includes velocity estimation, braking-distance prediction, input-response attribution, short reversal suppression and neutral coasting. The game screen coordinates are normalized before they enter the policy.
+Keep the game tab visible, active, and fully in view. Switching tabs, losing reliable head tracking, or an ambiguous game screen can end the session as a safety precaution.
 
-The horizontal target comes from the game's ready pose. Head position and torso angle both enter the controller in normalized coordinates. Automated start and retry work independently of the selected balance strategy.
+## What is recorded?
 
-## WAFlash prediction horizon experiment (0.3.5)
+**Walking duration in seconds** is the main experimental performance metric. It is measured between the first recognized walking frame and the confirmed game-over frame, not from the initial button click. It is an observation-based duration, not an exact physical impact timestamp.
 
-The head-position and torso-angle options both use the established fixed balance controller. For WAFlash, the predictor now adds a **bounded 100 ms** to its expected response horizon (up to a total forecast limit of **300 ms**). This is the *only intended control-policy adjustment* versus 0.3.4; the center, gain, damping, reversal suppression, body tracking, restart and safe stop remain unchanged. The compensation can be disabled in code by setting `latencyCompensationMs: 0`, which restores the previous controller decision path.
+For every saved round, the CSV includes:
 
-This value is a provisional hypothesis based on correlations between key pulses and subsequent sprite motion in session diagnostics, **not a causal estimate of actual keyboard latency**. A longer forecast can also reduce distance. Check the new `latencyMs` diagnostic/CSV field, and compare actual in-game metres over a small number of comparable runs before claiming a gain. Do not treat observation duration as distance.
+- Run ID, session and round number, extension/controller version, policy and completion reason
+- Start/end timestamps and walking duration (`durationSec`)
+- Tracking failures, head-rejection reasons, reacquisitions and rechecks
+- Control timing statistics, pulse overshoots, reversal suppression and velocity anomalies
+- Up to 80 recent control decisions around the end of a round and up to 8 relevant focus events
 
-## Experimental torso-relative tracking
+**No distance score OCR, score screenshot, or estimated distance** is collected in this version. Older records retain any historical distance fields for compatibility. The game’s frame capture for posture tracking and game-over verification is still required; it is separate from score-image storage.
 
-The torso tracker estimates the bird's torso as an enclosed light region below its verified round head. It calculates the head-to-body angle and establishes an initial pose reference from six consecutive accepted observations. The resulting angle deviation is converted to a normalized input for the **same fixed balance controller**, including its braking and reversal logic. Once a run is calibrated, its neutral angle stays fixed across transient detection losses and timestamp gaps and is cleared when the next run starts. If the torso cannot be verified, the controller uses the original head-position input. To use only that input, select **기존 머리 위치** under **고급 설정 · 진단** before starting.
+## Export and clear safely
 
-Body tracking and fallback have been exercised on the live WAFlash page. The torso mode remains experimental and measured distance is needed to compare balance performance between modes.
+1. Run the desired batch. Records are stored in `chrome.storage.local` as each round ends; earlier completed rounds survive a normal tab reload.
+2. Click **Export All Records** to download **one CSV** with all currently retained rounds (including any previous batch that has not been cleared).
+3. Open the downloaded CSV and verify it is saved and readable.
+4. Click **Confirm Download & Clear** and approve the confirmation dialog. Only the exact archived snapshot is removed from local Chrome storage. A newer or edited record is never silently cleared.
 
-## Experimental long-distance strategy
+Starting a download **does not** delete records. If you are unsure whether the file was saved, keep the local records and export again.
 
-Select **장거리 · 선제 제동 (시험)** before starting a session. This option uses the torso tracker and the existing head fallback. When a recent torso observation shows fast motion and the forecast stopping point is beyond about 0.45 rad of lean, it can answer an otherwise suppressed reversal with a short brake in the opposite direction. The requested brake is capped at 32 ms. The usual controller covers other decisions and tracking gaps.
+Local run history is capped at 2,000 records. Records are not silently rotated or uploaded to a server. Auto-save can be disabled for a disposable session without changing existing history.
 
-The CSV marks interventions as `reversal-brake`. Use the actual distance on the game-over screen when comparing this option with **머리·몸통 기울기 (시험)**.
+## Controller and safety
 
-**장거리 · 중심 감쇠 (시험)** adds pulse shaping to the early-braking strategy. When the torso is close to upright and moving quickly, the controller uses the measured speed to shorten a pulse that opposes that motion. It keeps the usual pulse for a large lean or a gap in torso tracking. The CSV records the original requested duration in `unshapedHoldMs` when damping changes the pulse. Compare actual game-over distance with **장거리 · 선제 제동 (시험)** to evaluate this option.
+The fixed control policy uses gain 8, damping 1.1, normalized target center 0.54 and no input inversion, with velocity estimation, braking prediction, reversal suppression, neutral coasting and a torso-angle signal with head-position fallback. The Stream Wait + Head Recheck capture strategy uses current Chrome screencast frames, a screenshot fallback, and a conservative head/torso confirmation path.
 
-**장거리 · 실시간 관측 (시험)** runs the center-damping controller on fresh frames from Chrome's [DevTools screencast](https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-startScreencast) during each walk. Frames must match the viewport and follow the last key release. The extension takes a regular screenshot when a fresh frame is unavailable, and during the start and retry screens.
+The extension attaches Chrome's debugging protocol **only to the explicitly started visible WAFlash game tab** and releases held keys before it detaches. It does not connect to an external telemetry service.
 
-**장거리 · 관측 보정 (시험)** uses the same controller. It starts a fallback screenshot after a short wait for a fresh stream frame. An eligible frame can reach the controller while the screenshot is still in flight. The extension limits screenshot work to one request at a time. For a screenshot used in play, the midpoint of the request and reply estimates the observation time for velocity calculations. The streaming modes confirm an initial game-over detection with a regular screenshot before retrying.
+## Development
 
-**장거리 · 추적 복귀 (시험)** adds early recovery to capture alignment. After one missed head observation, it can resume as soon as the head and torso both match the last verified walking pose within 220 ms. The first correction uses the current pose and can request at most 32 ms of input. The next valid observation can estimate velocity again from the new pair. Other losses use the ordinary tracking wait.
+Run checks with Node.js 22 or newer:
 
-During a walk, the streaming modes switch to regular screenshots after an unclassified screen or 250 ms without a verified head. They resume streaming after the walking screen and head are recognized. Continuous mode still requires two consecutive game-over observations before clicking **TRY AGAIN**. An unresolved screen or lost track can still trigger a safety stop.
+```sh
+node --test
+node --check content.js
+node --check background.js
+node --check run-log.js
+```
 
-In continuous streaming modes, a foreground game can regain keyboard focus once per round if the page itself holds focus during a verified walk. Control waits for fresh frames after recovery. A focus move by the player, a focused control elsewhere on the page, or an inactive window can trigger a safety stop.
+The GitHub Actions workflow runs the regression suite on pull requests. Experimental controls, previous policy variants and diagnostic helpers are kept in source to support reproducible comparisons without cluttering the everyday UI.
 
-**장거리 · 펄스 보정 (시험)** adds a release deadline to the tracking-recovery mode. For arrow pulses of up to 35 ms, it anchors the target to the key-down dispatch and sets an early timer, then waits for the remaining time. This targets excess hold time from command acknowledgement and timer delays. Use the paired browser key events and the game's result screen to compare it with **장거리 · 추적 복귀 (시험)**.
+**Research note:** Compare new algorithms by walking duration (medians, distributions and robust failure rates), not by a single best run. Distances may be estimated in later analysis for communication, but are not an input to control or stored as measured distances.
 
-**장거리 · 급반전 제동 (시험)** adds an exception to reversal cooldown. When consecutive verified poses cross neutral in 65–120 ms, the torso must stay close to its prior position and the head must move sideways in the same direction as the crossing. If a velocity jump would otherwise suppress a correction against that motion, this mode requests up to 24 ms of braking. The CSV marks it as `crossing-brake` and the JSON report counts it per round.
+## License and scope
 
-**급반전 제동 · 긴 펄스 보정 (시험)** applies the same release deadline to directional pulses above 35 ms. Use **장거리 · 급반전 제동 (시험)** as the comparison mode. Both modes use the same observations and request the same directions and durations on identical inputs. Record game-over metres, then use the frame CSV to check whether the browser delivered long pulses closer to their requested duration.
-
-**스트림 대기 (기본)** gives an aligned stream up to 35 ms to supply a fresh frame before requesting a fallback screenshot, compared with 12 ms in **급반전 제동 · 긴 펄스 보정 (시험)**. Immediate scene checks still use screenshots.
-
-## Time-based experiment data and storage
-
-One exported CSV includes per-round elapsed time, outcome type, policy ID,
-extension version, timing percentiles, pulse overshoots, body/head detection
-losses, rejection-stage counts, reversal suppression, velocity jumps, up to
-80 most recent decisions and up to eight focus events. These bounded
-diagnostics are collected automatically for saved rounds; no separate export
-button or image archive is required. Raw video or full-frame screenshots are
-not continuously stored. The file remains compatible with earlier records.
-
-The local store remains capped at 2,000 records. It does not rotate old
-rounds automatically. To recover space, export and then explicitly confirm
-clearing the saved snapshot. If the file is lost before confirmation,
-the internal records are still available.
-
-Development-only old modes and verbose diagnostics are retained in source for
-regression tests; they are no longer exposed by the normal panel. This release
-does not change the control equations, key pulses or fallback capture logic.
-
-## Diagnose balance failures
-
-In an isolated Chrome test profile, open **진단**, select **다음 한 판 포커스 이벤트 기록**, and start one round yourself. **포커스 이벤트 JSON 내보내기** retrieves the latest recording for that tab. The file includes the planned run ID, a separate round-start marker, a shared Unix epoch clock in milliseconds, worker receipt time and sequence, document focus and visibility, tab/window changes, and the extension's stop and debugger detach signals. It retains the initial event and up to 127 later events. Receipt order can differ from occurrence order. A focus event describes a browser state change and cannot identify the person or process that initiated it.
-
-Select **다음 한 판 머리 미검출 사유 기록** to add opt-in columns to the frame CSV. For each missed head, `headRejectStage` is the first failed gate of the representative candidate that reached the furthest stage. `headRejectCounts` counts each candidate at its first failed gate only. A no-candidate row has no head-sized region to report. `headBodyCheck` describes the separate recheck, if attempted. The previous accepted head is recorded separately from whether it was used as the detector anchor. `headScanMs` includes the detector and any body recheck. The option resets when the single run starts and uses the existing frame buffer.
-
-The **스트림 대기 · 머리 재검증 (시험)** mode is identical to the stream-wait mode except when the ordinary head detector rejects a single near-threshold head candidate. It can recheck that candidate against a fresh, calibrated torso and the current frame's torso shape. The frame CSV marks accepted exceptions in `headRechecked`.
-
-For a single visual investigation, open **진단**, select **다음 한 판 프레임 보존**, and use **한 판 자동 시작**. The option resets at the start. The extension keeps up to 2.5 seconds of already received frames in memory, subject to count and byte limits. It pins the latest velocity jump and head-loss evidence through game-over confirmation. After the run, **보존 프레임 ZIP 내보내기** exports up to 12 game-area PNGs in a ZIP capped at 3 MiB. The crops retain the received pixel resolution. The ZIP includes an index and the exact frame rows, joined by `runId`, `t`, and `event`. Export before leaving the page or starting another round. Frame evidence stays in page memory until export and is independent of the ordinary run history.
-
-Open **진단** to see the head, torso, measured angle, reference angle and active signal. After stopping, select **진단 CSV 내보내기** to download up to 2,400 recent frame and round-event rows. The buffer lives in page memory, so export before starting another session or reloading.
-
-Run `node scripts/analyze-balance.js path/to/diagnostics.csv` to summarize each round. Add `--json` for timing distributions, outward-lean episodes, motion after pulses, opposite swings and suppression counts. The last-five-second window ends at the last decision. A separate field gives the time from that decision to the confirmed game-over screen or session stop. The physical fall can occur between observations.
-
-- `requestedAction` gives the direction before suppression. `decisionReason` identifies a correction, cooldown, coast, deadzone or early reversal brake. The analysis counts suppression of a nonzero request separately. Missing observations keep the corresponding decision fields empty.
-- For a screenshot, `t` is the acquisition request time. For a streamed frame, `t` is the frame swap time. `captureDoneAt` records when the frame reaches the extension. The analyzer groups these timings by `captureSource` and reports the decision interval separately. Chrome command send and acknowledgement times are separate from matching trusted key events on the canvas. A blank event time means no unique match. Canvas events establish browser delivery.
-- `observedAt` records the midpoint estimate used for a fallback screenshot in capture alignment mode. `supersededScreenshot` marks decisions that used a newer stream frame that arrived while the screenshot was in flight. The JSON report includes the time from the first game-over detection to confirmation.
-- `verifiedRecovery` marks the first position-only decision after a verified recovery. The JSON report counts those decisions and how many requested a nonzero pulse.
-- `sceneCheck` marks a forced screenshot for an unclassified screen (`unknown`), extended tracking loss (`head-lost`), or a possible end screen (`game-over`). The JSON report counts each reason per round.
-- `timedPulse` marks decisions that use the release deadline. The JSON report groups short pulses by requested duration and shows the browser key event duration and its difference from the request.
-- `focusState` records a successful canvas recovery or the focus location when a pending arrow was blocked. The JSON report counts recoveries per round.
-- The script screens for a 0.45 rad torso deviation or an 0.08 normalized head deviation, and uses outward speed thresholds of 0.40 rad/s and 0.10 normalized widths/s respectively. It reports opposite swings within 500 ms and skips derivatives across tracking gaps. These thresholds flag observations for review. Timing and motion alone cannot attribute a fall to a pulse.
-- Earlier exports still work. Missing input clocks, suppression reasons, and round-end events limit what can be inferred from those files.
-
-## Tests
-
-Run `node --test` from the repository root. The tests use synthetic pixels and mocked Chrome messaging for screen classification, tracking, input sequencing, and stop behavior.
-
-## Permissions and privacy
-
-- **debugger**: Chrome's debugging protocol is used only after you explicitly start, to capture the selected game tab and send real keyboard events. Chrome may display its normal debugging warning.
-- **storage**: Round outcomes, manually entered scores, and game-over crops are saved in the browser's local extension storage across page reloads. Result CSVs contain score fields and the crop's availability. The image stays in local storage.
-- **Site access** is restricted to `waflash.org`. The controller checks the exact `/2825` game path before starting.
-- Diagnostics are downloaded locally on request. No external telemetry, remote API, account access or score submission is included.
-- The game and its artwork are not bundled with this repository. Play it on its host website.
-
-## License
-
-Extension code: [MIT](LICENSE). Third-party game content remains the property of its respective owners.
+This project is independent of WAFlash and is designed only for `https://waflash.org/2825`. It should be used in a controlled, visible desktop Chrome session.
