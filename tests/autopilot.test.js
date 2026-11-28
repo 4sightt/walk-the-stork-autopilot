@@ -1237,8 +1237,8 @@ test('confirmed game over persists before continuous retry and a later focus los
   await harness.done;
   const { records } = await harness.request('STORK_RUNS_LIST');
   assert.deepEqual(Array.from(records, r => [r.runId, r.endType, r.distanceKind, r.distanceStatus]), [
-    ['test-session:1', 'confirmed_game_over', 'final', 'unverified'],
-    ['test-session:2', 'focus_loss', 'partial', 'unverified']
+    ['test-session:1', 'confirmed_game_over', 'final', 'not_collected'],
+    ['test-session:2', 'focus_loss', 'partial', 'not_collected']
   ]);
   assert.equal(records[0].endedAt, 2000);
   assert.equal(records[0].extensionVersion, '0.4.6');
