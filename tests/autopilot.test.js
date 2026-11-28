@@ -14,6 +14,7 @@ function load(file, scope = {}) {
 const vision = load('vision.js').__storkAutopilotVision;
 const policy = load('control.js').__storkAutopilotCore;
 const runLog = load('run-log.js').__storkAutopilotRunLog;
+const runMetrics = load('run-metrics.js').__storkAutopilotRunMetrics;
 const workerScripts = { importScripts() {}, __storkAutopilotRunLog: runLog,
   __storkAutopilotFocusTrace: load('focus-trace.js').__storkAutopilotFocusTrace };
 
@@ -249,6 +250,7 @@ function contentHarness(options = {}) {
   let runtimeListener;
   let runId;
   let exportBlob;
+  let archived = Array.isArray(options.records) ? structuredClone(options.records) : null;
   const controls = new Map();
   const documentEvents = new Map();
   const windowEvents = new Map();
@@ -275,7 +277,9 @@ function contentHarness(options = {}) {
                   ? /<option value="([^"]+)" selected>/.exec(this.innerHTML)?.[1]
                   : options.mode || 'head';
                 controls.set(id, { value: id === 'controlMode' ? mode : undefined,
-                  addEventListener(event, fn) { this[event] = fn; } });
+                  addEventListener(event, fn) { this[event] = fn; },
+                  replaceChildren(...items) { this.options = items; this.value = items[0]?.value ?? ''; },
+                  removeAttribute(key) { delete this[key]; } });
               }
               return controls.get(id);
             }
@@ -305,15 +309,21 @@ function contentHarness(options = {}) {
     pointOn: () => true,
     retryPoint: vision.retryPoint,
     scene: pixels => pixels.screen,
-    createTracker: () => ({ find: pixels => pixels.hasHead ? { x: headX, y: 0.49 } : null })
+    createTracker: () => ({ find: (pixels, previous, recheck, trace) => {
+      if (!pixels.hasHead && trace && options.headRejectStage) {
+        trace.headRejectStage = options.headRejectStage;
+      }
+      return pixels.hasHead ? { x: headX, y: 0.49 } : null;
+    } })
   };
   load('content.js', {
     document, innerWidth: 640, innerHeight: 450, window: {
-      scrollX: 12, scrollY: 30, addEventListener(type, fn) { windowEvents.set(type, fn); }
+      scrollX: 12, scrollY: 30, confirm: () => options.confirmArchive === true,
+      addEventListener(type, fn) { windowEvents.set(type, fn); }
     },
     location: { origin: 'https://waflash.org', pathname: '/2825' },
     crypto: { randomUUID: () => 'test-session' },
-    Date: { now: () => now },
+    Date: class FixedClockDate extends Date { static now() { return now; } },
     atob, Blob, performance: { timeOrigin: 0, now: () => now },
     setTimeout() {},
     URL: {
@@ -324,6 +334,7 @@ function contentHarness(options = {}) {
     __storkAutopilotVision: mockVision, __storkAutopilotCore: policy,
     __storkAutopilotDiagnostics: load('diagnostics.js').__storkAutopilotDiagnostics,
     __storkAutopilotRunLog: runLog,
+    __storkAutopilotRunMetrics: runMetrics,
     __storkAutopilotFrameEvidence: options.frameEvidence,
     __storkAutopilotPose: {
       createPoseTracker: () => ({
@@ -336,7 +347,15 @@ function contentHarness(options = {}) {
     chrome: { runtime: {
       sendMessage: async request => {
         requests.push(request);
-        if (request.type === 'STORK_RUNS_LIST') return { ok: false, message: 'Test fixture has no records' };
+        if (request.type === 'STORK_RUNS_LIST') return archived
+          ? { ok: true, records: structuredClone(archived) }
+          : { ok: false, message: 'Test fixture has no records' };
+        if (request.type === 'STORK_RUNS_CLEAR') {
+          if (!archived) return { ok: false, message: 'No history' };
+          const ids = new Set(request.snapshot.map(record => record.runId));
+          archived = archived.filter(record => !ids.has(record.runId));
+          return { ok: true, cleared: ids.size };
+        }
         runId = request.id;
         return { ok: true };
       },
@@ -351,6 +370,13 @@ function contentHarness(options = {}) {
   return {
     requests,
     press: mode => controls.get(mode).click(),
+    saveBatch: async () => {
+      await controls.get('exportRuns').click();
+      return exportBlob?.text();
+    },
+    batchRecords: () => archived,
+    saveLabel: () => controls.get('exportRuns').textContent,
+    saveStatus: () => controls.get('logStatus').textContent,
     armEvidence() {
       controls.get('armEvidence').checked = true;
       controls.get('armEvidence').change();
@@ -373,6 +399,11 @@ function contentHarness(options = {}) {
       documentEvents.get('visibilitychange')();
     },
     continuousDisabled: () => controls.get('continuous').disabled,
+    setRecording({ save = true, saveImages = false, maxRounds = 10 } = {}) {
+      controls.get('autoSave').checked = save;
+      controls.get('saveImages').checked = saveImages;
+      controls.get('maxRounds').value = String(maxRounds);
+    },
     displayedMode: () => controls.get('modeStatus').textContent,
     count: () => controls.get('count').textContent,
     setPlayer: point => { player = point; },
@@ -413,13 +444,13 @@ function contentHarness(options = {}) {
   };
 }
 
-test('a fresh panel starts continuous play with stream-wait and no armed diagnostics', async () => {
+test('a fresh panel uses the head-recheck policy and no armed diagnostics', async () => {
   const game = contentHarness({ panelDefault: true, bodyAvailable: true });
   assert.ok(!game.continuousDisabled());
   game.press('continuous');
   const first = await game.see('walking');
-  assert.equal(first.roundEvent.mode, 'crossing-stream-wait');
-  assert.equal(game.displayedMode(), '제어 방식 · 스트림 대기');
+  assert.equal(first.roundEvent.mode, 'crossing-head-recheck');
+  assert.equal(game.displayedMode(), 'Control policy: Stream Wait + Head Recheck');
   assert.equal(game.requests[0].focusDiagnostics, undefined);
   const { stream } = await game.layout();
   assert.equal(stream.alignTimes, true);
@@ -429,7 +460,7 @@ test('a fresh panel starts continuous play with stream-wait and no armed diagnos
 test('an invalid mode value falls back to the release policy', async () => {
   const game = contentHarness({ mode: 'invalid' });
   game.press('single');
-  assert.equal((await game.see('walking')).roundEvent.mode, 'crossing-stream-wait');
+  assert.equal((await game.see('walking')).roundEvent.mode, 'crossing-head-recheck');
 });
 
 test('page focus events are opt-in and precede the existing hidden-tab stop request', () => {
@@ -437,7 +468,10 @@ test('page focus events are opt-in and precede the existing hidden-tab stop requ
   baseline.press('single');
   baseline.fireFocus(false);
   baseline.hideTab();
-  assert.deepEqual(Array.from(baseline.requests, r => r.type), ['STORK_START', 'STORK_STOP']);
+  assert.deepEqual(Array.from(baseline.requests, r => r.type),
+    ['STORK_START', 'STORK_FOCUS_EVENT', 'STORK_FOCUS_EVENT', 'STORK_STOP']);
+  assert.equal(baseline.requests[1].event.type, 'window.blur');
+  assert.equal(baseline.requests[2].event.type, 'document.visibilitychange');
   assert.equal(baseline.requests[0].focusDiagnostics, undefined);
   const game = contentHarness();
   game.armFocusTrace();
@@ -468,7 +502,7 @@ test('frame evidence is opt-in for one single run and leaves decisions and diagn
     const correction = await game.see('walking');
     await game.see('over');
     const over = await game.see('over');
-    game.finish('한 판 종료');
+    game.finish('Single round complete');
     return { warmup, correction, over, csv: await game.export() };
   }
   const base = await play(contentHarness({ mode: 'crossing-stream-wait' }));
@@ -494,7 +528,7 @@ test('head rejection CSV columns are opt-in and do not change the control replie
     game.press('single');
     await game.see('walking');
     const replies = [await game.see('walking'), await game.see('walking', 80, false), await game.see('walking')];
-    game.finish('사용자 정지');
+    game.finish('User stopped');
     return { replies, csv: await game.export() };
   }
   const game = contentHarness({ mode: 'crossing-stream-wait' });
@@ -565,7 +599,7 @@ test('distance mode switches to ordinary head control during torso loss and resu
   assert.equal((await game.see('walking')).action, -1);
   game.setPoseX(0.568);
   assert.equal((await game.see('walking')).reversalBrake, true);
-  game.finish('사용자 정지');
+  game.finish('User stopped');
   const { analyzeCsv } = require('../scripts/analyze-balance.js');
   const [run] = analyzeCsv(await game.export());
   assert.equal(run.mode, 'distance');
@@ -625,7 +659,7 @@ test('center damping exports changed pulse lengths and restores ordinary head fa
   const fallback = await game.see('walking');
   assert.equal(fallback.action, 0);
   assert.equal(fallback.unshapedHoldMs, undefined);
-  game.finish('사용자 정지');
+  game.finish('User stopped');
   const { analyzeCsv } = require('../scripts/analyze-balance.js');
   const [run] = analyzeCsv(await game.export());
   assert.equal(run.mode, 'damped');
@@ -651,7 +685,7 @@ test('fast feedback requests a stream only during the walk and uses the damped c
   assert.equal((await game.layout()).stream.sceneCheck, 'game-over');
   assert.equal((await game.see('over')).command, 'retry');
   assert.equal((await game.layout()).stream, undefined);
-  game.finish('사용자 정지');
+  game.finish('User stopped');
   const { analyzeCsv } = require('../scripts/analyze-balance.js');
   const [run] = analyzeCsv(await game.export());
   assert.equal(run.captureSources.stream.n, 2);
@@ -670,7 +704,7 @@ test('capture alignment sends the midpoint to the controller while retaining the
   game.setPoseX(0.563);
   const next = await game.see('walking', 100, true, undefined, 'stream');
   assert.equal(next.velocityDtMs, 66);
-  game.finish('사용자 정지');
+  game.finish('User stopped');
   const csv = await game.export();
   const [header, ...rows] = csv.trim().split(/\r?\n/);
   const columns = header.split(',');
@@ -704,7 +738,7 @@ test('verified single-frame recovery applies a bounded correction and seeds adja
   assert.equal(next.velocityDtMs, 80);
   assert.ok(next.speed > 0);
 
-  game.finish('사용자 정지');
+  game.finish('User stopped');
   const { analyzeCsv } = require('../scripts/analyze-balance.js');
   const [round] = analyzeCsv(await game.export());
   assert.equal(round.verifiedRecoveries, 1);
@@ -803,7 +837,7 @@ test('a verified pose crossing permits one short timed brake against the jump in
 
     const next = await game.see('walking', 90);
     assert.equal(next.crossingBrake, undefined);
-    game.finish('사용자 정지');
+    game.finish('User stopped');
     const { analyzeCsv } = require('../scripts/analyze-balance.js');
     const [round] = analyzeCsv(await game.export());
     assert.equal(round.crossingBrakes, 1);
@@ -917,7 +951,7 @@ test('a stream-unknown end screen triggers screenshot confirmation and continuou
   const confirmed = await game.see('over', 100, false, undefined, 'screenshot', 20, 'game-over');
   assert.equal(confirmed.command, 'retry');
   assert.ok(await game.authorize('retry'));
-  assert.equal(game.count(), '완료한 판 1');
+  assert.equal(game.count(), 'Completed rounds: 1');
   assert.equal((await game.layout()).stream, undefined);
 
   await game.see('ready');
@@ -925,7 +959,7 @@ test('a stream-unknown end screen triggers screenshot confirmation and continuou
   assert.ok(await game.authorize('space'));
   await game.see('walking');
   assert.equal((await game.layout()).stream.sceneCheck, undefined);
-  game.finish('사용자 정지');
+  game.finish('User stopped');
   const { analyzeCsv } = require('../scripts/analyze-balance.js');
   const [round] = analyzeCsv(await game.export());
   assert.equal(round.sceneChecks.unknown, 1);
@@ -987,7 +1021,7 @@ test('one start sends Space once per confirmed prompt and retries confirmed game
   assert.equal((await game.see('over', 900)).command, undefined);
   assert.equal((await game.see('ready')).command, undefined);
   assert.equal((await game.see('ready', 800)).command, 'space');
-  assert.equal(game.count(), '완료한 판 1');
+  assert.equal(game.count(), 'Completed rounds: 1');
 });
 
 test('single mode stops after one walk, including when it starts on the retry screen', async () => {
@@ -1004,7 +1038,7 @@ test('single mode stops after one walk, including when it starts on the retry sc
   const end = await game.see('over');
   assert.equal(end.stop, true);
   assert.equal(end.command, undefined);
-  assert.equal(game.count(), '완료한 판 1');
+  assert.equal(game.count(), 'Completed rounds: 1');
 });
 
 test('player launch uses only its confirmed button and times out without repeat clicks', async () => {
@@ -1045,7 +1079,7 @@ test('CSV links input to the preceding decision, includes loss and game-over row
   const last = makePulse(2, game.time());
   game.key('keydown', 'ArrowLeft', last.keyDownAt + 2);
   game.key('keyup', 'ArrowLeft', last.keyUpSentAt + 1);
-  game.finish('사용자 정지', last);
+  game.finish('User stopped', last);
 
   const { analyzeCsv } = require('../scripts/analyze-balance.js');
   const csv = await game.export();
@@ -1187,7 +1221,7 @@ test('focus trace bounds storage and records sender occurrence separately from r
   assert.equal(persisted.events.at(-1).sequence, 134);
 });
 
-test('recording starts on walking and captures evidence only after confirmed game over', async () => {
+test('recording starts on walking and no longer captures a score image', async () => {
   const game = contentHarness();
   game.press('single');
   assert.equal((await game.see('ready')).roundEvent, undefined);
@@ -1198,7 +1232,8 @@ test('recording starts on walking and captures evidence only after confirmed gam
   const completed = await game.see('over');
   assert.equal(completed.stop, true);
   assert.equal(completed.roundEvent.type, 'game_over');
-  assert.match(completed.roundEvent.evidence, /^data:image\/png;base64,/);
+  assert.equal(completed.roundEvent.evidence, undefined);
+  assert.equal(completed.roundEvent.distanceM, undefined);
 });
 
 test('confirmed game over persists before continuous retry and a later focus loss stays separate', async () => {
@@ -1210,7 +1245,7 @@ test('confirmed game over persists before continuous retry and a later focus los
     { roundEvent: round(1, 1000) },
     { command: 'retry', roundEvent: { type: 'game_over', at: 2000, evidence: 'data:image/png;base64,AA==' } },
     { roundEvent: round(2, 3000) },
-    { stop: true, reason: '게임이 키보드 포커스를 잃음 · 안전 정지' }
+    { stop: true, reason: 'Game lost keyboard focus - safe stop' }
   ];
   const harness = debuggerHarness(() => replies.shift(), { x: 600, y: 165 }, storage);
   await harness.start();
@@ -1221,8 +1256,8 @@ test('confirmed game over persists before continuous retry and a later focus los
   await harness.done;
   const { records } = await harness.request('STORK_RUNS_LIST');
   assert.deepEqual(Array.from(records, r => [r.runId, r.endType, r.distanceKind, r.distanceStatus]), [
-    ['test-session:1', 'confirmed_game_over', 'final', 'unverified'],
-    ['test-session:2', 'focus_loss', 'partial', 'unverified']
+    ['test-session:1', 'confirmed_game_over', 'final', 'not_collected'],
+    ['test-session:2', 'focus_loss', 'partial', 'not_collected']
   ]);
   assert.equal(records[0].endedAt, 2000);
   assert.equal(records[0].extensionVersion, '0.4.6');
@@ -1244,8 +1279,8 @@ test('round CSV retains 125 runs across store instances and only final verified 
   await reader.setDistance('test:1', '0');
   await reader.setDistance('test:123', '200,5');
   await reader.setDistance('test:124', '250');
-  await assert.rejects(reader.setDistance('test:125', '250'), /종료/);
-  await assert.rejects(reader.setDistance('test:1', '2e2'), /거리 숫자/);
+  await assert.rejects(reader.setDistance('test:125', '250'), /finished round/);
+  await assert.rejects(reader.setDistance('test:1', '2e2'), /numeric distance/);
   const reopened = await reader.list(new Set());
   assert.equal(reopened.length, 125);
   assert.equal(reopened[124].endType, 'interrupted');
@@ -1281,14 +1316,14 @@ test('tab change releases a held click before debugger detach', async () => {
   await harness.start();
   await harness.down;
   harness.changeTab();
-  assert.match(await harness.done, /비활성화/);
+  assert.match(await harness.done, /inactive/);
   assert.deepEqual(harness.log, ['attach', 'mousePressed', 'mouseReleased', 'detach', 'STORK_STOPPED']);
 });
 
 test('an unverified retry target stops without ever sending mouse input', async () => {
   const harness = debuggerHarness({ command: 'retry' }, null);
   await harness.start();
-  assert.match(await harness.done, /위치 또는 포커스/);
+  assert.match(await harness.done, /position or keyboard focus/);
   assert.deepEqual(harness.log, ['attach', 'detach', 'STORK_STOPPED']);
 });
 
@@ -1550,4 +1585,81 @@ test('zero compensation is strictly backwards-compatible and offset remains capp
     assert.ok(c.latencyMs<=300);
     assert.ok(c.latencyMs-a.latencyMs<=120);
   }
+});
+
+test('continuous running stops after the selected number of confirmed rounds', async () => {
+  const game = contentHarness({ mode: 'crossing-stream-wait' });
+  game.setRecording({ save: true, saveImages: false, maxRounds: 2 });
+  game.press('continuous');
+  assert.equal(game.requests[0].recordingOptions.targetRounds, 2);
+  assert.equal(game.requests[0].recordingOptions.save, true);
+  await game.see('walking');
+  await game.see('over');
+  const first = await game.see('over');
+  assert.equal(first.command, 'retry');
+  assert.equal(first.roundEvent.type, 'game_over');
+  assert.ok(await game.authorize('retry'));
+  await game.see('ready');
+  assert.equal((await game.see('ready', 800)).command, 'space');
+  assert.ok(await game.authorize('space'));
+  await game.see('walking');
+  await game.see('over');
+  const last = await game.see('over');
+  assert.equal(last.stop, true);
+  assert.equal(last.roundEvent.type, 'game_over');
+  assert.match(last.reason, /Completed 2 rounds/);
+  assert.equal(game.count(), 'Completed rounds: 2');
+});
+
+test('saving can be disabled independently of the balancing and retry policy', async () => {
+  const game = contentHarness({ mode: 'crossing-head-recheck' });
+  game.setRecording({ save: false, maxRounds: 5 });
+  game.press('continuous');
+  assert.equal(game.requests[0].recordingOptions.save, false);
+  assert.equal(game.requests[0].recordingOptions.targetRounds, 5);
+  assert.equal((await game.see('walking')).roundEvent.mode, 'crossing-head-recheck');
+  await game.see('over');
+  const over = await game.see('over');
+  assert.equal(over.command, 'retry');
+  assert.equal(over.roundEvent.type, 'game_over');
+});
+
+
+test('automatic recording includes head rejection stages without arming detailed frame CSV', async () => {
+  const game = contentHarness({
+    mode: 'crossing-head-recheck', headRejectStage: 'eye'
+  });
+  game.press('continuous');
+  await game.see('walking');
+  await game.see('walking', 80, false);
+  await game.see('walking', 80, true);
+  await game.see('over');
+  const finished = await game.see('over');
+  assert.equal(finished.roundEvent.type, 'game_over');
+  assert.equal(finished.roundEvent.metrics.headMisses, 1);
+  assert.equal(finished.roundEvent.metrics.headRejectStages.eye, 1);
+  assert.ok(finished.roundEvent.metrics.tail.length > 0);
+  game.finish('User stopped');
+  const csv = await game.export();
+  assert.doesNotMatch(csv, /headRejectStage/);
+});
+
+test('the single visible archive control downloads time-based records then clears after confirmation', async () => {
+  const completed = {
+    runId: 'archive-test:1', startedAt: 1000, endedAt: 81200,
+    endType: 'confirmed_game_over', mode: 'crossing-head-recheck',
+    metrics: { headMisses: 3, focusBlurs: 0 }
+  };
+  const game = contentHarness({ records: [completed], confirmArchive: true, panelDefault: true });
+  const csv = await game.saveBatch();
+  assert.ok(typeof csv === 'string', 'download missing: ' + game.saveStatus() +
+    ' requests=' + JSON.stringify(game.requests));
+  assert.match(csv, /durationSec/);
+  assert.match(csv, /80\.2/);
+  assert.match(csv, /headMisses/);
+  assert.match(game.saveLabel(), /Clear/);
+  assert.equal(game.batchRecords().length, 1);
+  await game.saveBatch();
+  assert.equal(game.batchRecords().length, 0);
+  assert.match(game.saveStatus(), /cleared/);
 });

@@ -12,7 +12,7 @@
     'pulseId', 'pulseDecisionT', 'pulseAction', 'keyDownSentAt', 'keyDownAckAt',
     'keyUpSentAt', 'keyUpAckAt', 'keyDownEventAt', 'keyUpEventAt', 'unshapedHoldMs', 'captureSource',
     'observedAt', 'supersededScreenshot', 'verifiedRecovery', 'sceneCheck', 'timedPulse', 'focusState',
-    'runId', 'headRechecked'
+    'runId', 'headRechecked', 'requestedPulseMs', 'domHoldMs'
   ];
   const headColumns = [
     'headScanMs', 'headRejectStage', 'headRejectCounts', 'headLastX', 'headLastY',
@@ -75,7 +75,10 @@
       keyUpSentAt: input.keyUpSentAt,
       keyUpAckAt: input.keyUpAt,
       keyDownEventAt: matchedAt(events?.down, input.keyDownAt, input.keyDownAckAt),
-      keyUpEventAt: matchedAt(events?.up, input.keyUpSentAt, input.keyUpAt)
+      keyUpEventAt: matchedAt(events?.up, input.keyUpSentAt, input.keyUpAt),
+      requestedPulseMs: Number.isFinite(input.requestedMs) ? input.requestedMs : undefined,
+      domHoldMs: Number.isFinite(events?.down) && Number.isFinite(events?.up) &&
+        events.up >= events.down ? events.up - events.down : undefined
     };
   }
 
