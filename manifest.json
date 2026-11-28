@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.4.8",
-  "description": "Automatic bounded walk batches and optional local score recording.",
+  "version": "0.4.9",
+  "description": "Bounded automatic walk batches and single-file elapsed-time records.",
   "permissions": [
     "debugger",
     "storage"
@@ -24,7 +24,6 @@
         "pose.js",
         "diagnostics.js",
         "run-log.js",
-        "score-reader.js",
         "run-metrics.js",
         "frame-evidence.js",
         "content.js"
