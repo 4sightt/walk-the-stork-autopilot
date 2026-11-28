@@ -113,6 +113,7 @@
   let run;
   let exportingEvidence = false;
   let recordedRuns = [];
+  let pendingArchive = null;
   let logRequest = 0;
   let status = '자동 시작 대기';
   let layoutChange = 0;
@@ -133,10 +134,11 @@
     for (const id of ['autoSave', 'maxRounds']) $(id).disabled = !!run?.active;
     $('saveImages').disabled = !!run?.active || $('autoSave').checked === false;
     $('saveStatus').textContent = run?.active
-      ? (run.recordingOptions.save ? '자동 저장 켜짐' : '자동 저장 꺼짐') +
+      ? (run.recordingOptions.save ? '기록 중' : '기록 없이 주행') +
         ' · ' + run.completed + '/' + run.recordingOptions.targetRounds + '판'
-      : ($('autoSave').checked === false ? '자동 저장 꺼짐 · 기록이 보관되지 않음'
-        : '요약 기록 자동 저장 · 종료 화면 ' + ($('saveImages').checked ? '저장' : '필요할 때만 저장'));
+      : ($('autoSave').checked === false ? '자동 기록 꺼짐' : '자동 기록 켜짐');
+    $('exportRuns').disabled = !!run?.active || !recordedRuns.length;
+    $('exportRuns').textContent = pendingArchive ? '파일 확인 후 기록 비우기' : '전체 기록 저장';
     $('exportTrace').disabled = !!run?.active || !(run?.trace?.length);
     $('armEvidence').disabled = !!run?.active || exportingEvidence;
     $('armHeadDiagnostics').disabled = $('armEvidence').disabled;
@@ -230,9 +232,15 @@
       });
       select.replaceChildren(...options);
       if (recordedRuns.some(record => record.runId === selected)) select.value = selected;
-      select.disabled = $('exportRuns').disabled = !recordedRuns.length;
-      const best = runLog.bestDistance(recordedRuns);
-      $('bestDistance').textContent = '확인된 최고 기록 · ' + (best === null ? '—' : best + ' m');
+      select.disabled = !recordedRuns.length;
+      const valid = recordedRuns.filter(record => record.endType === 'confirmed_game_over' &&
+        Number.isFinite(record.startedAt) && Number.isFinite(record.endedAt) &&
+        record.endedAt >= record.startedAt);
+      const bestMs = valid.length
+        ? Math.max(...valid.map(record => record.endedAt - record.startedAt)) : null;
+      $('storedSummary').textContent = recordedRuns.length + '판 보관' +
+        (bestMs === null ? '' : ' · 최장 ' + (bestMs / 1000).toFixed(1) + '초');
+      render();
       showRun();
       $('logStatus').textContent = '';
     } catch (error) {
@@ -431,8 +439,46 @@
     else if ($('runLog').open) void refreshRunLog();
   });
   $('loggedRun').addEventListener('change', showRun);
-  $('exportRuns').addEventListener('click', () => {
-    if (!run?.active && recordedRuns.length) download(runLog.csv(recordedRuns), 'waflash-run-results.csv');
+  $('exportRuns').addEventListener('click', async () => {
+    if (run?.active) return;
+    $('exportRuns').disabled = true;
+    try {
+      if (pendingArchive) {
+        const confirmed = typeof window.confirm === 'function' && window.confirm(
+          '다운로드 폴더에서 CSV 파일이 실제 저장됐는지 확인했습니까?\n' +
+          '확인한 ' + pendingArchive.length + '판만 Chrome 내부 기록에서 비웁니다.');
+        if (!confirmed) return;
+        const reply = await chrome.runtime.sendMessage({
+          type: 'STORK_RUNS_CLEAR', snapshot: pendingArchive
+        });
+        if (!reply?.ok) throw new Error(reply?.message || '기록 정리 실패');
+        pendingArchive = null;
+        await refreshRunLog();
+        $('logStatus').textContent = reply.cleared + '판 정리 완료 · 저장한 CSV는 그대로 유지';
+        return;
+      }
+      const reply = await chrome.runtime.sendMessage({ type: 'STORK_RUNS_LIST' });
+      if (!reply?.ok) throw new Error(reply?.message || '기록 조회 실패');
+      const records = reply.records;
+      if (!records.length) {
+        $('logStatus').textContent = '저장할 판별 기록이 없습니다.';
+        return;
+      }
+      const snapshot = records.map(record => ({
+        runId: record.runId, startedAt: record.startedAt,
+        endedAt: record.endedAt ?? null, endType: record.endType
+      }));
+      const file = 'waflash-runs-' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
+      download(runLog.csv(records), file);
+      pendingArchive = snapshot;
+      recordedRuns = records;
+      $('logStatus').textContent = records.length +
+        '판 다운로드 요청 · 파일을 확인한 뒤 같은 버튼으로 기록 비우기';
+    } catch (error) {
+      $('logStatus').textContent = '기록 처리 실패 · ' + error.message;
+    } finally {
+      render();
+    }
   });
   $('distanceForm').addEventListener('submit', async event => {
     event.preventDefault();
@@ -956,4 +1002,6 @@
     }
   });
   render();
+  // Initial history is loaded after the panel is ready, never on the control loop.
+  setTimeout(() => { void refreshRunLog(); }, 0);
 })();
