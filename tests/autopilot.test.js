@@ -163,10 +163,11 @@ test('WAFlash observation adapter matches fixed control equations frame by frame
   assert.ok(adapted.summary().responseSamples >= 3);
 });
 
-function contentHarness() {
+function contentHarness(options = {}) {
   let now = 1000;
   let screen;
   let hasHead = true;
+  let bodyAvailable = !!options.bodyAvailable;
   let player = null;
   let runtimeListener;
   let runId;
@@ -184,7 +185,8 @@ function contentHarness() {
           shadowRoot: {
             getElementById(id) {
               if (!controls.has(id)) {
-                controls.set(id, { addEventListener(event, fn) { this[event] = fn; } });
+                controls.set(id, { value: id === 'controlMode' ? (options.mode || 'head') : undefined,
+                  addEventListener(event, fn) { this[event] = fn; } });
               }
               return controls.get(id);
             }
@@ -208,7 +210,7 @@ function contentHarness() {
     pointOn: () => true,
     retryPoint: vision.retryPoint,
     scene: pixels => pixels.screen,
-    createTracker: () => ({ find: pixels => pixels.hasHead ? { x: 0.57, y: 0.49 } : null })
+    createTracker: () => ({ find: pixels => pixels.hasHead ? { x: options.headX ?? 0.57, y: 0.49 } : null })
   };
   load('content.js', {
     document, innerWidth: 640, innerHeight: 450, window: { addEventListener() {} },
@@ -218,6 +220,14 @@ function contentHarness() {
     atob, Blob,
     createImageBitmap: async () => ({ width: 640, height: 450, close() {} }),
     __storkAutopilotVision: mockVision, __storkAutopilotCore: policy,
+    __storkAutopilotPose: {
+      createPoseTracker: () => ({
+        observe: () => bodyAvailable
+          ? { signal: { x: 0.48, y: 0.49 }, body: { x: 0.49, y: 0.65 },
+              angle: 0.4, reference: 0.6 } : null,
+        missing() {}, reset() {}
+      })
+    },
     chrome: { runtime: {
       sendMessage: async request => { runId = request.id; return { ok: true }; },
       onMessage: { addListener(fn) { runtimeListener = fn; } }
@@ -232,6 +242,7 @@ function contentHarness() {
     press: mode => controls.get(mode).click(),
     count: () => controls.get('count').textContent,
     setPlayer: point => { player = point; },
+    setBodyAvailable: enabled => { bodyAvailable = enabled; },
     authorize: command => message('STORK_AUTHORIZE', { command }),
     async see(next, advance = 100, track = true) {
       screen = next;
@@ -485,4 +496,19 @@ test('pose-mode control and head-mode fallback are distinct and safe', async () 
   probe.missing();
   const after=probe.step({x:.57,y:.49},1200);
   assert.ok(Number.isFinite(after.projected));
+});
+
+
+test('content mode can use body angle then immediately fall back to warmed head control', async () => {
+  const game=contentHarness({mode:'pose',bodyAvailable:true,headX:0.60});
+  game.press('continuous');
+  await game.see('walking');
+  const tilt=await game.see('walking');
+  assert.equal(tilt.action,1,'pose signal should command right');
+  game.setBodyAvailable(false);
+  const fallback=await game.see('walking');
+  assert.equal(fallback.action,-1,'without torso it must use the warm head policy');
+  game.setBodyAvailable(true);
+  const restored=await game.see('walking');
+  assert.equal(restored.action,1,'when body is valid it may resume pose mode');
 });
