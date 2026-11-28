@@ -462,7 +462,8 @@
       }
       const snapshot = records.map(record => ({
         runId: record.runId, startedAt: record.startedAt,
-        endedAt: record.endedAt ?? null, endType: record.endType
+        endedAt: record.endedAt ?? null, endType: record.endType,
+        revision: record.revision ?? null
       }));
       const file = 'waflash-runs-' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
       download(runLog.csv(records), file);
