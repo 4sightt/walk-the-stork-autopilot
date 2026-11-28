@@ -71,12 +71,15 @@
     '<option value="crossing">장거리 · 급반전 제동 (시험)</option>',
     '<option value="crossing-deadline">급반전 제동 · 긴 펄스 보정 (시험)</option>',
     '<option value="crossing-head-recheck">스트림 대기 · 머리 재검증 (시험)</option></select></div>',
-    '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
-    '<label><input id="armEvidence" type="checkbox"> 다음 한 판 프레임 보존</label>',
-    '<div><label><input id="armHeadDiagnostics" type="checkbox"> 다음 한 판 머리 미검출 사유 기록</label></div>',
-    '<div><label><input id="armFocusTrace" type="checkbox"> 다음 한 판 포커스 이벤트 기록</label></div>',
-    '<div class="row"><button id="exportEvidence">보존 프레임 ZIP 내보내기</button></div>',
-    '<div class="row"><button id="exportFocusTrace">포커스 이벤트 JSON 내보내기</button></div>',
+    '<p style="font-size:11px">자동 저장을 켜면 머리 검출 실패 원인과 창·탭 전환 횟수도 판 기록 CSV에 포함됩니다.</p>',
+    '<details id="manualDiagnostics"><summary>문제 조사 전용 상세 기록 (선택)</summary>',
+    '<div class="row"><button id="exportTrace">최근 프레임 상세 CSV 내보내기</button></div>',
+    '<label><input id="armEvidence" type="checkbox"> 다음 1판의 화면 프레임 보존 (이미지)</label>',
+    '<div><label><input id="armHeadDiagnostics" type="checkbox"> 다음 1판의 머리 검출 상세 단계 기록</label></div>',
+    '<div><label><input id="armFocusTrace" type="checkbox"> 다음 1판의 창·탭 포커스 상세 이벤트 기록</label></div>',
+    '<div class="row"><button id="exportEvidence">화면 프레임 ZIP 내보내기</button></div>',
+    '<div class="row"><button id="exportFocusTrace">창·탭 포커스 JSON 내보내기</button></div>',
+    '<p style="font-size:11px">포커스는 키보드 입력을 받을 창이나 탭의 상태입니다. 일반 기록에는 요약만 남고, 이미지와 전체 이벤트 JSON은 선택한 경우에만 보존합니다.</p></details>',
     '<p id="focusStatus" role="status"></p>',
     '<p id="evidenceStatus" role="status"></p><pre id="diagnostic"></pre></details></section>'
   ].join('\n');
@@ -243,7 +246,7 @@
   }
 
   function reportFocus(type) {
-    if (!run?.active || !run.focusTraceReady) return;
+    if (!run?.active || (!run.focusTraceReady && !run.recordingOptions.save)) return;
     void chrome.runtime.sendMessage({
       type: 'STORK_FOCUS_EVENT', id: run.id, event: { type, ...focusSnapshot() }
     }).catch(() => {});
@@ -749,7 +752,8 @@
         s.focusRestoredAt = 0;
       }
       const last = s.head;
-      const headTrace = s.headDiagnostics ? {} : undefined;
+      // Capture only the representative rejection stage for compact run summaries.
+      const headTrace = (s.headDiagnostics || s.recordingOptions.save) ? {} : undefined;
       let verifiedBody;
       const recheck = s.controlMode === 'crossing-head-recheck' && last && s.lastVerifiedPose &&
         s.lastVerifiedPose.t >= layoutChange ? head => {
@@ -769,7 +773,9 @@
           headTrace.headLastY = s.lastDiagnosticHead?.y;
           headTrace.headAnchorUsed = !!last;
         }
-        s.headTrace = headTrace;
+        if (!s.head) s.metrics?.addHeadRejection(headTrace.headRejectStage);
+        // Keep verbose per-frame CSV opt-in even when the summary is automatic.
+        if (s.headDiagnostics) s.headTrace = headTrace;
       }
       if (!s.head) {
         s.missedHeads++;
