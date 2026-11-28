@@ -265,6 +265,7 @@ function analyzeRun(id, rows) {
     lastDecisionToEndMs: end ? span(number(end, 't'), lastTrackT) : null,
     requested: directions(decisions, 'action'),
     reversalBrakes: decisions.filter(row => row.decisionReason === 'reversal-brake').length,
+    dampedPulses: decisions.filter(row => number(row, 'unshapedHoldMs') !== null).length,
     holdRequestedMs: distribution(decisions.filter(row => number(row, 'action')).map(row => number(row, 'holdMs'))),
     horizonMs: distribution(decisions.map(row => number(row, 'latencyMs'))),
     tail: {
@@ -274,6 +275,7 @@ function analyzeRun(id, rows) {
       captureMs: distribution(tail.map(row => span(number(row, 'captureDoneAt'), number(row, 't')))),
       requested: directions(tailDecisions, 'action'),
       reversalBrakes: tailDecisions.filter(row => row.decisionReason === 'reversal-brake').length,
+      dampedPulses: tailDecisions.filter(row => number(row, 'unshapedHoldMs') !== null).length,
       posePeakRad: poseSamples ? round(posePeak) : null,
       poseSpeedPeakRadPerSec: poseSpeedSamples ? round(poseSpeedPeak) : null,
       dangerFrames, neutral, modeSwitches, outwardEpisodes,
@@ -304,8 +306,8 @@ function analyzeCsv(source) {
 function report(file, runs) {
   const lines = [
     file,
-    '| Run | End | Tracked s | Rows | L/R decisions | Tail L/R pulses | Median DOM hold ms | Pose peak rad | Pose peak rad/s | Danger neutral (cooldown/coast/deadzone/unknown) | Mode switches | Early brakes (run/tail) |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
+    '| Run | End | Tracked s | Rows | L/R decisions | Tail L/R pulses | Median DOM hold ms | Pose peak rad | Pose peak rad/s | Danger neutral (cooldown/coast/deadzone/unknown) | Mode switches | Early brakes (run/tail) | Damped pulses (run/tail) |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
   ];
   for (const run of runs) {
     const { tail } = run;
@@ -317,7 +319,8 @@ function report(file, runs) {
       left + right ? left + '/' + right : '—', tail.pulses.domHoldMs.median ?? '—',
       tail.posePeakRad ?? '—', tail.poseSpeedPeakRadPerSec ?? '—',
       tail.neutral.danger + ' (' + [reasons.cooldown, reasons.coast, reasons.deadzone, reasons.unclassified].join('/') + ')',
-      tail.modeSwitches, run.reversalBrakes + '/' + tail.reversalBrakes
+      tail.modeSwitches, run.reversalBrakes + '/' + tail.reversalBrakes,
+      run.dampedPulses + '/' + tail.dampedPulses
     ].join(' | ') + ' |');
   }
   return lines.join('\n');

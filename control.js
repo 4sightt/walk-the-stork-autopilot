@@ -108,12 +108,24 @@
       const normalHoldMs=action===0?0:Math.round(clamp(
         (20+Math.min(Math.abs(projected),.18)*245)*gainFactor,
         20,82));
-      const holdMs=reversalBrake
+      const unshapedHoldMs=reversalBrake
         ? Math.min(normalHoldMs,Math.round(clamp(Math.abs(speed)/.008,20,32)))
         : normalHoldMs;
+      let holdMs=unshapedHoldMs;
+      if(settings.centerDamping && action && logical===-sign(speed) &&
+        estimate.velocityMethod==='adjacent-position' && estimate.velocityDtMs<=180 &&
+        Math.abs(err)<=.045 && Math.abs(speed)>=.18){
+        // Aim for a slow approach to upright. Near the target, a saturated
+        // forecast should not force a full pulse to reverse the motion.
+        const approachSpeed=-2*err;
+        const speedToRemove=(speed-approachSpeed)*sign(speed);
+        const speedPerMs=logical<0 ? .008 : .010;
+        holdMs=Math.min(holdMs,Math.round(clamp(speedToRemove/speedPerMs,20,35)));
+      }
       const result={controllerVersion:'v0.9.1',...estimate,action,holdMs,err,speed,forecast:projected,
         projected,deadzone,stopping,urgent,requestedAction,latencyMs:Math.round(latencyS*1000),
         estimatedAcceleration:+measuredA.toFixed(3),coast,cooldown,reversalBrake,
+        unshapedHoldMs:holdMs<unshapedHoldMs ? unshapedHoldMs : undefined,
         observedDeltaV:deltaV,responseAlignment:aligned,responseSamples:state.responseN,
         meanSignedResponse:state.responseN?+state.signedResponse.toFixed(4):null,
         observedInputAction:inputAction,observedInputMs:inputMs,
@@ -150,9 +162,10 @@
     latencyCompensationMs:100});
   // The torso adapter maps a 0.45 rad lean to 0.0765 normalized units.
   const distanceSettings=Object.freeze({...settings,reversalBrakeLimit:.45*.17});
-  function create({ earlyBrake=false }={}) {
+  const dampingSettings=Object.freeze({...distanceSettings,centerDamping:true});
+  function create({ earlyBrake=false, centerDamping=false }={}) {
     const core=globalThis.__storkAutopilotFixedCore.create();
-    const preset=earlyBrake ? distanceSettings : settings;
+    const preset=centerDamping ? dampingSettings : earlyBrake ? distanceSettings : settings;
     let last=null;
     let velocity=0;
     let observationGap=false;

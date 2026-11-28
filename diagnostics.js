@@ -10,7 +10,7 @@
     'requestedAction', 'decisionReason', 'estimatedAcceleration', 'responseSamples',
     'meanSignedResponse', 'observedDeltaV',
     'pulseId', 'pulseDecisionT', 'pulseAction', 'keyDownSentAt', 'keyDownAckAt',
-    'keyUpSentAt', 'keyUpAckAt', 'keyDownEventAt', 'keyUpEventAt'
+    'keyUpSentAt', 'keyUpAckAt', 'keyDownEventAt', 'keyUpEventAt', 'unshapedHoldMs'
   ];
 
   function encode(value) {
@@ -30,6 +30,7 @@
       latencyMs: decision.latencyMs,
       action: decision.action,
       holdMs: decision.holdMs,
+      unshapedHoldMs: decision.unshapedHoldMs,
       speed: decision.speed,
       velocityMethod: decision.velocityMethod,
       velocityFallback: decision.velocityFallback,

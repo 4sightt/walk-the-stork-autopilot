@@ -47,6 +47,8 @@ Select **장거리 · 선제 제동 (시험)** before starting a session. This o
 
 The CSV marks interventions as `reversal-brake`. Use the actual distance on the game-over screen when comparing this option with **머리·몸통 기울기 (시험)**.
 
+**장거리 · 중심 감쇠 (시험)** adds pulse shaping to the early-braking strategy. When the torso is close to upright and moving quickly, the controller uses the measured speed to shorten a pulse that opposes that motion. It keeps the usual pulse for a large lean or a gap in torso tracking. The CSV records the original requested duration in `unshapedHoldMs` when damping changes the pulse. Compare actual game-over distance with **장거리 · 선제 제동 (시험)** to evaluate this option.
+
 ## Diagnose balance failures
 
 Open **진단** to see the head, torso, measured angle, reference angle and active signal. After stopping, select **진단 CSV 내보내기** to download up to 2,400 recent frame and round-event rows. The buffer lives in page memory, so export before starting another session or reloading.

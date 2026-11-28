@@ -386,6 +386,66 @@ test('distance mode switches to ordinary head control during torso loss and resu
   assert.equal(run.tail.reversalBrakes, 2);
 });
 
+test('center damping shortens momentum brakes while preserving the chosen direction', () => {
+  const holds = [];
+  for (const side of [-1, 1]) {
+    const [ordinary, damped] = [policy.create({ earlyBrake: true }), policy.create({ centerDamping: true })]
+      .map(controller => {
+        controller.step({ x: 0.54 - side * 0.020 }, 1000);
+        return controller.step({ x: 0.54 + side * 0.007 }, 1100);
+      });
+    assert.equal(damped.action, -side);
+    assert.equal(damped.action, ordinary.action);
+    assert.equal(damped.projected, ordinary.projected);
+    assert.equal(damped.unshapedHoldMs, ordinary.holdMs);
+    assert.ok(damped.holdMs >= 20 && damped.holdMs <= 35);
+    assert.ok(damped.holdMs < ordinary.holdMs);
+    holds.push(damped.holdMs);
+  }
+  assert.ok(holds[0] < holds[1]);
+});
+
+test('center damping preserves large-lean corrections and ignores unreliable motion', () => {
+  for (const [start, end, interval, missing] of [
+    [0.560, 0.600, 100, false],
+    [0.508, 0.551, 100, true],
+    [0.500, 0.570, 200, false]
+  ]) {
+    const decisions = [policy.create({ earlyBrake: true }), policy.create({ centerDamping: true })]
+      .map(controller => {
+        controller.step({ x: start }, 1000);
+        if (missing) controller.missing();
+        return controller.step({ x: end }, 1000 + interval);
+      });
+    assert.equal(decisions[1].action, decisions[0].action);
+    assert.equal(decisions[1].holdMs, decisions[0].holdMs);
+    assert.equal(decisions[1].unshapedHoldMs, undefined);
+  }
+});
+
+test('center damping exports changed pulse lengths and restores ordinary head fallback during pose loss', async () => {
+  const game = contentHarness({ mode: 'damped', headX: 0.54, bodyAvailable: true });
+  game.setPoseX(0.508);
+  game.press('continuous');
+  await game.see('walking');
+  await game.see('walking');
+  game.setPoseX(0.551);
+  const brake = await game.see('walking');
+  assert.equal(brake.action, -1);
+  assert.equal(brake.unshapedHoldMs, 47);
+  assert.equal(brake.holdMs, 35);
+  game.setBodyAvailable(false);
+  const fallback = await game.see('walking');
+  assert.equal(fallback.action, 0);
+  assert.equal(fallback.unshapedHoldMs, undefined);
+  game.finish('사용자 정지');
+  const { analyzeCsv } = require('../scripts/analyze-balance.js');
+  const [run] = analyzeCsv(await game.export());
+  assert.equal(run.mode, 'damped');
+  assert.equal(run.dampedPulses, 1);
+  assert.equal(run.tail.dampedPulses, 1);
+});
+
 test('one start sends Space once per confirmed prompt and retries confirmed game over', async () => {
   const game = contentHarness();
   game.press('continuous');

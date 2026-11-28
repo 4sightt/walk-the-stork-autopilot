@@ -35,7 +35,8 @@
     '<div class="row"><label for="controlMode">제어 방식</label><select id="controlMode">',
     '<option value="head" selected>기존 머리 위치 (기준)</option>',
     '<option value="pose">머리·몸통 기울기 (시험)</option>',
-    '<option value="distance">장거리 · 선제 제동 (시험)</option></select></div>',
+    '<option value="distance">장거리 · 선제 제동 (시험)</option>',
+    '<option value="damped">장거리 · 중심 감쇠 (시험)</option></select></div>',
     '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
@@ -48,9 +49,12 @@
     walking: '주행', over: '게임 오버', unknown: '화면 판정 대기'
   };
   const modeLabels = {
-    head: '머리 위치 기준', pose: '몸통 기울기 시험', distance: '장거리 선제 제동 시험'
+    head: '머리 위치 기준', pose: '몸통 기울기 시험',
+    distance: '장거리 선제 제동 시험', damped: '장거리 중심 감쇠 시험'
   };
-  const createPoseController = mode => policy.create({ earlyBrake: mode === 'distance' });
+  const createPoseController = mode => policy.create({
+    earlyBrake: mode === 'distance', centerDamping: mode === 'damped'
+  });
 
   let run;
   let status = '자동 시작 대기';
@@ -116,7 +120,7 @@
   function begin(continuous) {
     if (run?.active || document.hidden) return;
     const value = $('controlMode').value;
-    const controlMode = value === 'pose' || value === 'distance' ? value : 'head';
+    const controlMode = Object.hasOwn(modeLabels, value) ? value : 'head';
     const s = {
       id: crypto.randomUUID(), active: true, cancelled: false, continuous, controlMode, scene: 'unknown',
       sceneCount: 0, sceneSince: 0, completed: 0, tracked: 0, head: null, geometry: null, input: null,
@@ -389,7 +393,7 @@
         s.poseMissing++;
       }
       s.predictionLatencyMs=selected.latencyMs;
-      const motionStatus = s.controlMode === 'distance' ? '장거리 제어 중' : '몸통 기울기 제어 중';
+      const motionStatus = s.controlMode === 'pose' ? '몸통 기울기 제어 중' : '장거리 제어 중';
       return { status: s.activeSignal === 'pose'
         ? motionStatus : usePose ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected,
         baselineForecast: base.projected, poseForecast: poseDecision?.projected };
