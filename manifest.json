@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.3.6",
-  "description": "WAFlash stork autopilot with optional pose control and bounded prediction-latency compensation.",
+  "version": "0.3.7",
+  "description": "WAFlash stork autopilot with optional predictive braking for long-distance walks.",
   "permissions": [
     "debugger"
   ],

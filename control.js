@@ -91,18 +91,29 @@
          Math.abs(projected)<.08){logical=0;coast=true;state.coasts++;}
       const physical= inverse ? -logical : logical;
       let action=physical;
+      let reversalBrake=false;
       if(action && state.lastNonzero && action!==state.lastNonzero &&
         t-state.lastNonzeroAt<320 && !urgent){
-        action=0;cooldown=true;state.flipsAvoided++;
+        // In the distance strategy, let a short pulse brake measured motion
+        // when the projected stopping point is beyond a safe torso lean.
+        const brakeLimit=settings.reversalBrakeLimit;
+        reversalBrake=Number.isFinite(brakeLimit) &&
+          estimate.velocityMethod==='adjacent-position' && estimate.velocityDtMs<=180 &&
+          Math.abs(speed)>=.18 && logical===-sign(speed) &&
+          projected*sign(speed)>=brakeLimit;
+        if(!reversalBrake){action=0;cooldown=true;state.flipsAvoided++;}
       }
       if(action===0)state.neutralCount++;
       else {state.lastNonzero=action;state.lastNonzeroAt=t;}
-      const holdMs=action===0?0:Math.round(clamp(
+      const normalHoldMs=action===0?0:Math.round(clamp(
         (20+Math.min(Math.abs(projected),.18)*245)*gainFactor,
         20,82));
+      const holdMs=reversalBrake
+        ? Math.min(normalHoldMs,Math.round(clamp(Math.abs(speed)/.008,20,32)))
+        : normalHoldMs;
       const result={controllerVersion:'v0.9.1',...estimate,action,holdMs,err,speed,forecast:projected,
         projected,deadzone,stopping,urgent,requestedAction,latencyMs:Math.round(latencyS*1000),
-        estimatedAcceleration:+measuredA.toFixed(3),coast,cooldown,
+        estimatedAcceleration:+measuredA.toFixed(3),coast,cooldown,reversalBrake,
         observedDeltaV:deltaV,responseAlignment:aligned,responseSamples:state.responseN,
         meanSignedResponse:state.responseN?+state.signedResponse.toFixed(4):null,
         observedInputAction:inputAction,observedInputMs:inputMs,
@@ -137,8 +148,11 @@
   // prediction horizon is extended by a conservative 100 ms.
   const settings=Object.freeze({gain:8,damping:1.1,center:0.54,invert:false,
     latencyCompensationMs:100});
-  function create() {
+  // The torso adapter maps a 0.45 rad lean to 0.0765 normalized units.
+  const distanceSettings=Object.freeze({...settings,reversalBrakeLimit:.45*.17});
+  function create({ earlyBrake=false }={}) {
     const core=globalThis.__storkAutopilotFixedCore.create();
+    const preset=earlyBrake ? distanceSettings : settings;
     let last=null;
     let velocity=0;
     let observationGap=false;
@@ -156,7 +170,7 @@
       // threshold; it is not a measured confidence value.
       const result=core.step({
         t:capturedAt,x:head.x,y:head.y,stageLeft:0,stageWidth:1,
-        velocity,quality:3,observationGap,lastInput:observationGap ? null : lastInput,settings
+        velocity,quality:3,observationGap,lastInput:observationGap ? null : lastInput,settings:preset
       });
       observationGap=false;
       return result;

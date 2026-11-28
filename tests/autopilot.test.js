@@ -214,6 +214,7 @@ function contentHarness(options = {}) {
   let screen;
   let hasHead = true;
   let bodyAvailable = !!options.bodyAvailable;
+  let poseX = 0.48;
   let player = null;
   let runtimeListener;
   let runId;
@@ -278,7 +279,7 @@ function contentHarness(options = {}) {
     __storkAutopilotPose: {
       createPoseTracker: () => ({
         observe: () => bodyAvailable
-          ? { signal: { x: 0.48, y: 0.49 }, body: { x: 0.49, y: 0.65 },
+          ? { signal: { x: poseX, y: 0.49 }, body: { x: 0.49, y: 0.65 },
               angle: 0.4, reference: 0.6 } : null,
         missing() {}, reset() {}
       })
@@ -298,6 +299,7 @@ function contentHarness(options = {}) {
     count: () => controls.get('count').textContent,
     setPlayer: point => { player = point; },
     setBodyAvailable: enabled => { bodyAvailable = enabled; },
+    setPoseX: x => { poseX = x; },
     authorize: command => message('STORK_AUTHORIZE', { command }),
     time: () => now,
     key(type, code, time, isTrusted = true) {
@@ -319,6 +321,70 @@ function contentHarness(options = {}) {
     }
   };
 }
+
+test('distance strategy brakes threatening reversals with bounded pulses on either side', () => {
+  for (const direction of [-1, 1]) {
+    const baseline = policy.create();
+    const distance = policy.create({ earlyBrake: true });
+    const before = { x: 0.54 + direction * 0.060, y: 0.49 };
+    const after = { x: 0.54 + direction * 0.028, y: 0.49 };
+    assert.equal(baseline.step(before, 1000).action, -direction);
+    assert.equal(distance.step(before, 1000).action, -direction);
+    const blocked = baseline.step(after, 1100);
+    const braked = distance.step(after, 1100);
+    assert.equal(blocked.cooldown, true);
+    assert.equal(blocked.action, 0);
+    assert.equal(braked.action, direction);
+    assert.equal(braked.reversalBrake, true);
+    assert.equal(braked.cooldown, false);
+    assert.equal(braked.projected, blocked.projected);
+    assert.ok(braked.holdMs >= 20 && braked.holdMs <= 32);
+  }
+});
+
+test('distance strategy keeps normal decisions across a gap, slow observations and shallow reversals', () => {
+  for (const [start, end, elapsed, gap] of [
+    [0.600, 0.568, 100, true],
+    [0.640, 0.582, 190, false],
+    [0.600, 0.576, 100, false]
+  ]) {
+    const decisions = [policy.create(), policy.create({ earlyBrake: true })].map(controller => {
+      controller.step({ x: start }, 1000);
+      if (gap) controller.missing();
+      return controller.step({ x: end }, 1000 + elapsed);
+    });
+    assert.equal(decisions[1].reversalBrake, false);
+    assert.equal(decisions[1].action, decisions[0].action);
+    assert.equal(decisions[1].holdMs, decisions[0].holdMs);
+  }
+});
+
+test('distance mode switches to ordinary head control during torso loss and resumes its own policy', async () => {
+  const game = contentHarness({ mode: 'distance', headX: 0.54, bodyAvailable: true });
+  game.setPoseX(0.60);
+  game.press('continuous');
+  await game.see('walking');
+  assert.equal((await game.see('walking')).action, -1);
+  game.setPoseX(0.568);
+  assert.equal((await game.see('walking')).reversalBrake, true);
+  game.setBodyAvailable(false);
+  for (let i = 0; i < 3; i++) {
+    const fallback = await game.see('walking');
+    assert.equal(fallback.action, 0);
+    assert.equal(fallback.reversalBrake, false);
+  }
+  game.setBodyAvailable(true);
+  game.setPoseX(0.60);
+  assert.equal((await game.see('walking')).action, -1);
+  game.setPoseX(0.568);
+  assert.equal((await game.see('walking')).reversalBrake, true);
+  game.finish('사용자 정지');
+  const { analyzeCsv } = require('../scripts/analyze-balance.js');
+  const [run] = analyzeCsv(await game.export());
+  assert.equal(run.mode, 'distance');
+  assert.equal(run.reversalBrakes, 2);
+  assert.equal(run.tail.reversalBrakes, 2);
+});
 
 test('one start sends Space once per confirmed prompt and retries confirmed game over', async () => {
   const game = contentHarness();

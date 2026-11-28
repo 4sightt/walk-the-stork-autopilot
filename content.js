@@ -34,7 +34,8 @@
     '<p id="status" role="status">자동 시작 대기</p><p id="count"></p>',
     '<div class="row"><label for="controlMode">제어 방식</label><select id="controlMode">',
     '<option value="head" selected>기존 머리 위치 (기준)</option>',
-    '<option value="pose">머리·몸통 기울기 (시험)</option></select></div>',
+    '<option value="pose">머리·몸통 기울기 (시험)</option>',
+    '<option value="distance">장거리 · 선제 제동 (시험)</option></select></div>',
     '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
@@ -46,6 +47,10 @@
     player: 'WAFlash 재생 버튼', title: '게임 제목', ready: '출발 준비',
     walking: '주행', over: '게임 오버', unknown: '화면 판정 대기'
   };
+  const modeLabels = {
+    head: '머리 위치 기준', pose: '몸통 기울기 시험', distance: '장거리 선제 제동 시험'
+  };
+  const createPoseController = mode => policy.create({ earlyBrake: mode === 'distance' });
 
   let run;
   let status = '자동 시작 대기';
@@ -73,7 +78,7 @@
       '화면 ' + labels[run.scene] + ' · 경계 ' + (bounds || '—'),
       ...(bounds ? ['캔버스 ' + formatRect(run.geometry.canvasRect)] : []),
       '머리 ' + (head || '—') + ' · 판 내 감지 ' + run.tracked,
-      '방식 ' + (run.controlMode === 'pose' ? '몸통 기울기 시험' : '머리 위치 기준') +
+      '방식 ' + modeLabels[run.controlMode] +
         ' · 실제 입력 ' + (run.activeSignal || '—'),
       '몸통 ' + (run.pose?.body
         ? [run.pose.body.x, run.pose.body.y].map(v=>v.toFixed(3)).join(', ')
@@ -110,11 +115,12 @@
 
   function begin(continuous) {
     if (run?.active || document.hidden) return;
-    const controlMode = $('controlMode').value || 'head';
+    const value = $('controlMode').value;
+    const controlMode = value === 'pose' || value === 'distance' ? value : 'head';
     const s = {
       id: crypto.randomUUID(), active: true, cancelled: false, continuous, controlMode, scene: 'unknown',
       sceneCount: 0, sceneSince: 0, completed: 0, tracked: 0, head: null, geometry: null, input: null,
-      controller: policy.create(), poseController: policy.create(),
+      controller: policy.create(), poseController: createPoseController(controlMode),
       poseTracker: poseVision?.createPoseTracker(), pose: null, poseMissing: 0,
       activeSignal: '—', trace: [], walking: false, pending: null, authorized: null,
       lastHeadAt: 0, lastKnownAt: Date.now(), events: []
@@ -202,7 +208,7 @@
           : previous.head ? 'tracked' : s.tracked === 1 ? 'warming-up' : 'reacquired';
     const pose = screen === 'walking' ? s.pose : null;
     if (!previous.walking) s.tracePoseSeen = false;
-    const poseTracking = s.controlMode !== 'pose' || screen !== 'walking' ? undefined
+    const poseTracking = s.controlMode === 'head' || screen !== 'walking' ? undefined
       : pose?.signal ? (s.tracePoseSeen && !previous.pose ? 'reacquired' : 'tracked')
         : pose ? 'calibrating' : s.tracePoseSeen ? 'lost' : 'unavailable';
     if (pose?.signal) s.tracePoseSeen = true;
@@ -340,7 +346,7 @@
         s.tracked = 0;
         s.lastHeadAt = now;
         s.controller = policy.create();
-        s.poseController = policy.create();
+        s.poseController = createPoseController(s.controlMode);
         s.poseTracker?.reset();
         s.poseMissing = 0;
         s.pose = null;
@@ -358,7 +364,8 @@
       }
       s.lastHeadAt = now;
       s.tracked++;
-      s.pose = s.controlMode === 'pose'
+      const usePose = s.controlMode !== 'head';
+      s.pose = usePose
         ? s.poseTracker?.observe(image, s.head, capturedAt) ?? null : null;
       if (!last) {
         s.controller.missing();
@@ -371,8 +378,8 @@
       let selected = base;
       s.activeSignal='head';
       let poseDecision=null;
-      if (s.controlMode === 'pose' && s.pose?.signal) {
-        if (s.poseMissing >= 3) s.poseController = policy.create();
+      if (usePose && s.pose?.signal) {
+        if (s.poseMissing >= 3) s.poseController = createPoseController(s.controlMode);
         poseDecision=s.poseController.step(s.pose.signal, capturedAt, lastInput);
         selected=poseDecision;
         s.activeSignal='pose';
@@ -382,9 +389,9 @@
         s.poseMissing++;
       }
       s.predictionLatencyMs=selected.latencyMs;
+      const motionStatus = s.controlMode === 'distance' ? '장거리 제어 중' : '몸통 기울기 제어 중';
       return { status: s.activeSignal === 'pose'
-        ? '몸통 기울기 제어 중' : s.controlMode==='pose'
-          ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected,
+        ? motionStatus : usePose ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected,
         baselineForecast: base.projected, poseForecast: poseDecision?.projected };
     }
 

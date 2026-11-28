@@ -25,7 +25,7 @@ Keep the game tab active and the canvas in view. If the panel reports that the g
 
 This build uses the established fixed controller formulas with a WAFlash-specific visual target: **gain 8, damping 1.1, target center 0.54, input inversion off**. The controller includes velocity estimation, braking-distance prediction, input-response attribution, short reversal suppression and neutral coasting. The game screen coordinates are normalized before they enter the policy.
 
-The horizontal target is calibrated to the game's ready-pose geometry, **not** optimized against WAFlash distance outcomes. Only the preset target changed; all fixed controller equations remain intact. A different stork graphic or physical response can still require further calibration. Automated start/retry is independent from long-run balance performance.
+The horizontal target comes from the game's ready pose. Head position and torso angle both enter the controller in normalized coordinates. Automated start and retry work independently of the selected balance strategy.
 
 ## WAFlash prediction horizon experiment (0.3.5)
 
@@ -41,13 +41,19 @@ The optional **머리·몸통 기울기 (시험)** setting estimates the bird's 
 
 Body tracking and fallback have been exercised on the live WAFlash page. The torso mode remains experimental and measured distance is needed to compare balance performance between modes.
 
+## Experimental long-distance strategy
+
+Select **장거리 · 선제 제동 (시험)** before starting a session. This option uses the torso tracker and the existing head fallback. When a recent torso observation shows fast motion and the forecast stopping point is beyond about 0.45 rad of lean, it can answer an otherwise suppressed reversal with a short brake in the opposite direction. The requested brake is capped at 32 ms. The usual controller covers other decisions and tracking gaps.
+
+The CSV marks interventions as `reversal-brake`. Use the actual distance on the game-over screen when comparing this option with **머리·몸통 기울기 (시험)**.
+
 ## Diagnose balance failures
 
 Open **진단** to see the head, torso, measured angle, reference angle and active signal. After stopping, select **진단 CSV 내보내기** to download up to 2,400 recent frame and round-event rows. The buffer lives in page memory, so export before starting another session or reloading.
 
 Run `node scripts/analyze-balance.js path/to/diagnostics.csv` to summarize each round. Add `--json` for timing distributions, outward-lean episodes, motion after pulses, opposite swings and suppression counts. The last-five-second window ends at the last decision. A separate field gives the time from that decision to the confirmed game-over screen or session stop. The physical fall can occur between observations.
 
-- `requestedAction` gives the direction before suppression. `decisionReason` identifies a correction, cooldown, coast or deadzone. The analysis counts suppression of a nonzero request separately. Missing observations keep the corresponding decision fields empty.
+- `requestedAction` gives the direction before suppression. `decisionReason` identifies a correction, cooldown, coast, deadzone or early reversal brake. The analysis counts suppression of a nonzero request separately. Missing observations keep the corresponding decision fields empty.
 - `t` and `captureDoneAt` bound screenshot acquisition. Chrome command send and acknowledgement times are separate from matching trusted key events on the canvas. A blank event time means no unique match. Canvas events establish browser delivery.
 - The script screens for a 0.45 rad torso deviation or an 0.08 normalized head deviation, and uses outward speed thresholds of 0.40 rad/s and 0.10 normalized widths/s respectively. It reports opposite swings within 500 ms and skips derivatives across tracking gaps. These thresholds flag observations for review. Timing and motion alone cannot attribute a fall to a pulse.
 - Earlier exports still work. Missing input clocks, suppression reasons, and round-end events limit what can be inferred from those files.
