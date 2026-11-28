@@ -305,7 +305,12 @@ function contentHarness(options = {}) {
     pointOn: () => true,
     retryPoint: vision.retryPoint,
     scene: pixels => pixels.screen,
-    createTracker: () => ({ find: pixels => pixels.hasHead ? { x: headX, y: 0.49 } : null })
+    createTracker: () => ({ find: (pixels, previous, recheck, trace) => {
+      if (!pixels.hasHead && trace && options.headRejectStage) {
+        trace.headRejectStage = options.headRejectStage;
+      }
+      return pixels.hasHead ? { x: headX, y: 0.49 } : null;
+    } })
   };
   load('content.js', {
     document, innerWidth: 640, innerHeight: 450, window: {
@@ -1594,3 +1599,22 @@ test('saving can be disabled independently of the balancing and retry policy', a
   assert.equal(over.roundEvent.type, 'game_over');
 });
 
+
+test('automatic recording includes head rejection stages without arming detailed frame CSV', async () => {
+  const game = contentHarness({
+    mode: 'crossing-head-recheck', headRejectStage: 'eye'
+  });
+  game.press('continuous');
+  await game.see('walking');
+  await game.see('walking', 80, false);
+  await game.see('walking', 80, true);
+  await game.see('over');
+  const finished = await game.see('over');
+  assert.equal(finished.roundEvent.type, 'game_over');
+  assert.equal(finished.roundEvent.metrics.headMisses, 1);
+  assert.equal(finished.roundEvent.metrics.headRejectStages.eye, 1);
+  assert.ok(finished.roundEvent.metrics.tail.length > 0);
+  game.finish('사용자 정지');
+  const csv = await game.export();
+  assert.doesNotMatch(csv, /headRejectStage/);
+});
