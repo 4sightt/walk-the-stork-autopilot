@@ -5,7 +5,39 @@ importScripts('run-log.js', 'focus-trace.js');
 // The debugger is attached only to a visible, explicitly started game tab.
 const sessions = new Map();
 let focusTrace;
+function collectFocus(s, type, details = {}, at) {
+  if (!s?.persistRuns || s.round?.endType !== 'in_progress') return;
+  const counts = s.focusSummary;
+  if (!counts) return;
+  if (type === 'window.blur') counts.focusBlurs++;
+  else if (type === 'window.focus') counts.focusGains++;
+  else if (type === 'document.visibilitychange') {
+    if (details.visibility !== 'hidden') return;
+    counts.visibilityHidden++;
+  } else if (type === 'tabs.onActivated') counts.tabSwitches++;
+  else if (type === 'windows.onFocusChanged') counts.windowSwitches++;
+  else if (type === 'debugger.onDetach') counts.debuggerLost++;
+  else return;
+  const event = { at: Number.isFinite(at) ? at : Date.now(), type };
+  if (typeof details.hasFocus === 'boolean') event.hasFocus = details.hasFocus;
+  if (typeof details.visibility === 'string') event.visibility = details.visibility;
+  if (typeof details.gameTab === 'boolean') event.gameTab = details.gameTab;
+  if (typeof details.gameWindow === 'boolean') event.gameWindow = details.gameWindow;
+  counts.events.push(event);
+  if (counts.events.length > 8) counts.events.shift();
+}
+function withFocusSummary(s, metrics) {
+  const focus = s.focusSummary;
+  if (!focus) return metrics;
+  return {
+    ...(metrics || {}), focusBlurs: focus.focusBlurs, focusGains: focus.focusGains,
+    visibilityHidden: focus.visibilityHidden, tabSwitches: focus.tabSwitches,
+    windowSwitches: focus.windowSwitches, debuggerLost: focus.debuggerLost,
+    focusEvents: focus.events.slice()
+  };
+}
 function recordFocus(s, type, details, at) {
+  collectFocus(s, type, details, at);
   if (s.focusDiagnostics) focusTrace?.record(s.id, type, details, at);
 }
 const runLog = __storkAutopilotRunLog;
@@ -260,6 +292,10 @@ async function writeRound(s, record) {
 
 async function recordRound(s, event) {
   if (event.type === 'start') {
+    s.focusSummary = {
+      focusBlurs: 0, focusGains: 0, visibilityHidden: 0,
+      tabSwitches: 0, windowSwitches: 0, debuggerLost: 0, events: []
+    };
     recordFocus(s, 'round.started', { mode: event.mode }, event.at);
     await writeRound(s, {
       runId: s.id + ':' + event.round, sessionId: s.id, round: event.round,
@@ -278,7 +314,7 @@ async function recordRound(s, event) {
         event.distanceM >= 0 && event.distanceM <= 100000 &&
         event.distanceStatus === 'auto_verified' ? 'auto_verified' : 'unverified',
       scoreReadStatus: event.distanceStatus === 'auto_verified' ? 'two-frame-match' : 'unreadable',
-      metrics: event.metrics,
+      metrics: withFocusSummary(s, event.metrics),
       scoreScreen: event.evidence ? 'captured' : 'unavailable',
       evidence: event.evidence && (s.saveImages || event.distanceStatus !== 'auto_verified')
         ? event.evidence : undefined
@@ -311,7 +347,7 @@ function close(s, reason, source = 'session') {
         await writeRound(s, {
           ...s.round, endedAt: Math.max(s.round.startedAt, stoppedAt),
           endType: runLog.stopType(reason), endReason: reason, distanceKind: 'partial',
-          metrics: s.latestMetrics ?? s.round.metrics
+          metrics: withFocusSummary(s, s.latestMetrics ?? s.round.metrics)
         });
       } else if (s.round && !s.roundSaved) {
         await writeRound(s, s.round);
@@ -416,6 +452,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
   if (typeof request?.id !== 'string') return;
   if (request.type === 'STORK_FOCUS_EVENT') {
+    const s = sessions.get(tabId);
+    if (s?.id === request.id) {
+      collectFocus(s, request.event?.type, request.event, request.event?.at);
+    }
     focusTrace?.page(request.id, tabId, request.event);
     sendResponse({ ok: true });
     return;
