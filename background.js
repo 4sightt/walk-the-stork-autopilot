@@ -113,7 +113,7 @@ async function execute(s, reply, decisionT) {
   if (reply?.action === -1 || reply?.action === 1) {
     const holdMs = Math.min(82, Math.max(15, Number(reply.holdMs) || 25));
     const input = await press(s, reply.action === -1 ? 'ArrowLeft' : 'ArrowRight', holdMs, reply.timedPulse === true);
-    return { ...input, decisionT };
+    return { ...input, decisionT, requestedMs: holdMs };
   }
   return null;
 }
