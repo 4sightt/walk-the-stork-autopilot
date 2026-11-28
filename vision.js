@@ -16,16 +16,16 @@
       const marker = (el.id + ' ' + (typeof el.className === 'string' ? el.className : '') + ' ' + (el.getAttribute('src') || '')).toLowerCase();
       if (/advert|adsby|doubleclick|googlesyndication/.test(marker)) continue;
       const ratio = r.width / r.height;
-      if (ratio < 0.68 || ratio > 2.1) continue;
+      if (ratio < 1.5 || ratio > 2.05) continue;
       const centerX = (r.left + r.width / 2) / vw, centerY = (r.top + r.height / 2) / vh;
-      const square = Math.min(r.width, r.height);
-      const score = square / 140 + (['IFRAME','CANVAS','RUFFLE-PLAYER','EMBED','OBJECT'].includes(el.tagName) ? 4 : 0)
+      // The Waflash player is a wide rectangular stage, not a square.
+      const score = Math.min(r.width, r.height) / 140
+        + (['IFRAME','CANVAS','RUFFLE-PLAYER','EMBED','OBJECT'].includes(el.tagName) ? 4 : 0)
         + (/game|flash|player|ruffle|stork/.test(marker) ? 2 : 0)
-        - Math.abs(Math.log(ratio)) * 5 - Math.abs(centerX - 0.5) - Math.abs(centerY - 0.46);
+        - Math.abs(Math.log(ratio / 1.84)) * 7
+        - Math.abs(centerX - 0.5) - Math.abs(centerY - 0.46);
       if (!best || score > best.score) {
-        // The Flash content is square. Account for possible letterboxing.
-        const s = square;
-        best = {rect: {left:r.left + (r.width-s)/2, top:r.top + (r.height-s)/2, width:s, height:s},
+        best = {rect: {left:r.left, top:r.top, width:r.width, height:r.height},
           element:el, score};
       }
     }
@@ -57,13 +57,13 @@
       const x0 = Math.max(0, left+pad, local ? lastX-sw*.19 : -Infinity);
       const x1 = Math.min(width-1, left+sw-pad, local ? lastX+sw*.19 : Infinity);
       const y0 = Math.max(0, top+sh*.18, local ? lastY-sh*.21 : -Infinity);
-      const y1 = Math.min(height-1, top+sh*.81, local ? lastY+sh*.21 : Infinity);
+      const y1 = Math.min(height-1, top+sh*.78, local ? lastY+sh*.21 : Infinity);
       const offsets = [];
       for (let j=0;j<16;j++) {
         const a = j*Math.PI/8;
         offsets.push([Math.cos(a),Math.sin(a)]);
       }
-      const radii = [0.025,0.03,0.035,0.04].map(f => sw*f).filter(r => r >= 4.5);
+      const radii = [0.023,0.028,0.033,0.038].map(f => Math.min(sw,sh)*f).filter(r => r >= 4.5);
       let best = null;
       const step = local ? 2 : 3;
       for (let y=Math.ceil(y0);y<y1;y+=step) {
@@ -79,7 +79,7 @@
                   dark(x+cx*(radius+1.5),y+cy*(radius+1.5))) hits++;
             }
             if (hits < 12) continue;
-            const proximity = previous ? Math.hypot((x-lastX)/sw,(y-lastY)/sh) : Math.hypot((x-left)/sw-.61,(y-top)/sh-.44);
+            const proximity = previous ? Math.hypot((x-lastX)/sw,(y-lastY)/sh) : Math.hypot((x-left)/sw-.44,(y-top)/sh-.47);
             const score = hits / 16 * 5 - proximity * (previous ? 1.5 : 0.4);
             if (!best || score > best.score) best = {x:x/sx,y:y/sy,
               score:3+(hits-12)*.18, ringHits:hits};
@@ -90,5 +90,39 @@
     };
     return (previous && scan(true)) || scan(false);
   }
-  globalThis.__storkAutopilotVision = {discoverStage, detectHead};
+
+  // Screen-only detection of the game's specific end overlay (score / TRY AGAIN / QUIT).
+  // Text is rendered inside Flash, so HTML DOM text queries cannot detect it.
+  function gameOverVisible(image, width, height, rect, viewport) {
+    if (!image?.data || !rect || !viewport?.width || !viewport?.height) return false;
+    const sx = width / viewport.width, sy = height / viewport.height;
+    const zones = [
+      [.66,.125,.79,.19], // TRY AGAIN, upper option
+      [.68,.205,.75,.26], // QUIT, lower option
+      [.45,.06,.64,.30],  // large distance display
+      [.20,.08,.35,.22]   // whitespace guard
+    ];
+    const stats = zones.map(([x0,y0,x1,y1])=>{
+      const left = Math.max(0,Math.floor((rect.left+rect.width*x0)*sx));
+      const right = Math.min(width,Math.ceil((rect.left+rect.width*x1)*sx));
+      const top = Math.max(0,Math.floor((rect.top+rect.height*y0)*sy));
+      const bottom = Math.min(height,Math.ceil((rect.top+rect.height*y1)*sy));
+      let samples=0, dark=0, white=0;
+      for(let y=top;y<bottom;y+=3)for(let x=left;x<right;x+=3){
+        const i=4*(y*width+x),p=image.data;
+        const hi=Math.max(p[i],p[i+1],p[i+2]);
+        const lo=Math.min(p[i],p[i+1],p[i+2]);
+        samples++;
+        if(hi<100)dark++;
+        if(lo>225)white++;
+      }
+      return samples ? {dark:dark/samples,white:white/samples} : {dark:0,white:0};
+    });
+    const [tryAgain,quit,score,blank]=stats;
+    return tryAgain.dark>.035 && tryAgain.dark<.27 && tryAgain.white>.65
+      && quit.dark>.025 && quit.dark<.28 && quit.white>.62
+      && score.dark>.055 && score.white>.60
+      && blank.dark<.012 && blank.white>.9;
+  }
+  globalThis.__storkAutopilotVision = {discoverStage, detectHead, gameOverVisible};
 })();
