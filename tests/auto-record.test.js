@@ -235,6 +235,6 @@ test('archived records survive cancellation, active sessions and post-export edi
     runId: 'session:1', startedAt: 1000, endedAt: 2000,
     endType: 'confirmed_game_over', metrics: { headMisses: 2 }
   });
-  await assert.rejects(store.clearArchived(snapshot), /변경/);
+  await assert.rejects(store.clearArchived(snapshot), /changed/);
   assert.equal((await store.list(new Set())).length, 1);
 });
