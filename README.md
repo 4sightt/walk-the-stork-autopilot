@@ -10,7 +10,7 @@ A Chrome extension for the **[Walk the Stork game on WAFlash](https://waflash.or
 4. Select **Load unpacked** and choose the extracted folder containing `manifest.json`.
 5. Open [the game](https://waflash.org/2825) and reload the page.
 
-To update an unpacked installation, keep its registered folder, click **Reload** on its card in `chrome://extensions` after updating the files, then reload the game tab. Version **0.4.7** uses `crossing-stream-wait` by default. Opening the game in ordinary Chrome is sufficient after installation.
+To update an unpacked installation, keep its registered folder, click **Reload** on its card in `chrome://extensions` after updating the files, then reload the game tab. Version **0.4.8** uses `crossing-stream-wait` by default. Opening the game in ordinary Chrome is sufficient after installation.
 
 ## Use
 
@@ -64,6 +64,31 @@ In continuous streaming modes, a foreground game can regain keyboard focus once 
 **급반전 제동 · 긴 펄스 보정 (시험)** applies the same release deadline to directional pulses above 35 ms. Use **장거리 · 급반전 제동 (시험)** as the comparison mode. Both modes use the same observations and request the same directions and durations on identical inputs. Record game-over metres, then use the frame CSV to check whether the browser delivered long pulses closer to their requested duration.
 
 **스트림 대기 (기본)** gives an aligned stream up to 35 ms to supply a fresh frame before requesting a fallback screenshot, compared with 12 ms in **급반전 제동 · 긴 펄스 보정 (시험)**. Immediate scene checks still use screenshots.
+
+## Automatic run batches and records (v0.4.8)
+
+The normal Chrome panel now includes **판별 결과 자동 저장** (on by default),
+**연속 주행 판수** (1–100, default 10), and an optional **종료 화면도 저장** switch.
+A continuous session stops after exactly the selected number of **confirmed game overs**;
+tab/focus/scene failures retain the existing safety stop. The single-run button still stops after one.
+
+For each saved round, the extension keeps compact control statistics (tracking losses,
+reacquisitions, reversal suppression, timing percentiles, pulse overshoots, and a bounded
+12-decision tail) in `chrome.storage.local`. Full frame streams and videos are never
+automatically archived. Up to 2,000 records and up to 4 MiB of score crops are permitted;
+if the crop quota is reached, the summary is retained but the crop is omitted. No existing
+record is silently deleted. Export the complete history with **판 기록 CSV 내보내기**.
+
+On a confirmed game-over screen, a conservative local pixel recognizer attempts to read
+the distance twice from separate frames. Only an identical, unambiguous reading is
+marked `auto_verified`. If unreadable, it stores an **unverified** result and, subject
+to the crop budget, the score image so the operator can correct it manually.
+Existing `manual_verified` scores are preserved. Pixel score recognition has synthetic
+regression coverage but **must be calibrated against real WAFlash result images** before
+relying on its success rate; it intentionally prefers an unknown score to a fabricated one.
+The original v0.9.1 balance equations, capture scheduling and safety gates are unchanged.
+Automatic saving can be disabled for disposable runs, leaving older records untouched.
+Settings survive Chrome page reloads. The saved score is local only.
 
 ## Record distances
 
