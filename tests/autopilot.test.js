@@ -373,6 +373,11 @@ function contentHarness(options = {}) {
       documentEvents.get('visibilitychange')();
     },
     continuousDisabled: () => controls.get('continuous').disabled,
+    setRecording({ save = true, saveImages = false, maxRounds = 10 } = {}) {
+      controls.get('autoSave').checked = save;
+      controls.get('saveImages').checked = saveImages;
+      controls.get('maxRounds').value = String(maxRounds);
+    },
     displayedMode: () => controls.get('modeStatus').textContent,
     count: () => controls.get('count').textContent,
     setPlayer: point => { player = point; },
@@ -1551,3 +1556,41 @@ test('zero compensation is strictly backwards-compatible and offset remains capp
     assert.ok(c.latencyMs-a.latencyMs<=120);
   }
 });
+
+test('continuous running stops after the selected number of confirmed rounds', async () => {
+  const game = contentHarness({ mode: 'crossing-stream-wait' });
+  game.setRecording({ save: true, saveImages: false, maxRounds: 2 });
+  game.press('continuous');
+  assert.equal(game.requests[0].recordingOptions.targetRounds, 2);
+  assert.equal(game.requests[0].recordingOptions.save, true);
+  await game.see('walking');
+  await game.see('over');
+  const first = await game.see('over');
+  assert.equal(first.command, 'retry');
+  assert.equal(first.roundEvent.type, 'game_over');
+  assert.ok(await game.authorize('retry'));
+  await game.see('ready');
+  assert.equal((await game.see('ready', 800)).command, 'space');
+  assert.ok(await game.authorize('space'));
+  await game.see('walking');
+  await game.see('over');
+  const last = await game.see('over');
+  assert.equal(last.stop, true);
+  assert.equal(last.roundEvent.type, 'game_over');
+  assert.match(last.reason, /지정 판수 2판 완료/);
+  assert.equal(game.count(), '완료한 판 2');
+});
+
+test('saving can be disabled independently of the balancing and retry policy', async () => {
+  const game = contentHarness({ mode: 'crossing-head-recheck' });
+  game.setRecording({ save: false, maxRounds: 5 });
+  game.press('continuous');
+  assert.equal(game.requests[0].recordingOptions.save, false);
+  assert.equal(game.requests[0].recordingOptions.targetRounds, 5);
+  assert.equal((await game.see('walking')).roundEvent.mode, 'crossing-head-recheck');
+  await game.see('over');
+  const over = await game.see('over');
+  assert.equal(over.command, 'retry');
+  assert.equal(over.roundEvent.type, 'game_over');
+});
+
