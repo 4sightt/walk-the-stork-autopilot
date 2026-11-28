@@ -98,7 +98,7 @@ test('head tracking requires a bounded outline and an eye, and rejects a fallen 
 
 test('fixed preset uses the full legacy controller, not a new balance formula', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(policy.settings)),
-    { gain: 8, damping: 1.1, center: 0.54, invert: false });
+    { gain: 8, damping: 1.1, center: 0.54, invert: false, latencyCompensationMs: 100 });
   const controller = policy.create();
   const left = controller.step({ x: 0.48, y: 0.49 }, 1000);
   assert.equal(left.action, 1);
@@ -542,4 +542,47 @@ test('content mode can use body angle then immediately fall back to warmed head 
   game.setBodyAvailable(true);
   const restored=await game.see('walking');
   assert.equal(restored.action,1,'when body is valid it may resume pose mode');
+});
+
+
+test('WAFlash horizon compensation changes only forecast latency, not the fixed braking model', () => {
+  const raw=load('control.js').__storkAutopilotFixedCore;
+  const noComp=raw.create(), extraComp=raw.create();
+  const base={ ...policy.settings, latencyCompensationMs:0 };
+  const tuned={ ...policy.settings, latencyCompensationMs:100 };
+  const xs=[0.54,0.55,0.561,0.573,0.567,0.557,0.548,0.544];
+  const snapshots=[];
+  for(let i=0;i<xs.length;i++){
+    const input={t:1000+i*100,x:xs[i],y:0.49,stageLeft:0,stageWidth:1,
+      velocity:0,quality:3};
+    const a=noComp.step({...input,settings:base});
+    const b=extraComp.step({...input,settings:tuned});
+    assert.equal(b.latencyMs-a.latencyMs,100,'horizon delta '+i);
+    assert.equal(a.stopping,b.stopping,'braking estimate unchanged');
+    assert.equal(a.estimatedAcceleration,b.estimatedAcceleration,'acceleration unchanged');
+    assert.equal(a.deadzone,b.deadzone,'deadzone unchanged');
+    assert.equal(a.speed,b.speed,'velocity estimator unchanged');
+    assert.ok(Math.abs((b.projected-a.projected)-a.speed*0.100)<1e-10,
+      'forecast delta must equal speed * extra delay');
+    snapshots.push(a);
+  }
+  assert.ok(snapshots.some(p=>p.speed!==0));
+});
+
+test('zero compensation is strictly backwards-compatible and offset remains capped', () => {
+  const raw=load('control.js').__storkAutopilotFixedCore;
+  const nominal=raw.create(), zero=raw.create(), huge=raw.create();
+  const settings={gain:8,damping:1.1,center:0.54,invert:false};
+  for(let i=0;i<5;i++){
+    const input={t:1000+i*101,x:.54+i*.004,y:.5,stageLeft:0,stageWidth:1,
+      velocity:0,quality:3,
+      lastInput:i>0 ? {id:i,action:-1,keyDownAt:999+(i-1)*101+20,
+        keyUpAt:999+(i-1)*101+60,actualMs:40}:null};
+    const a=nominal.step({...input,settings});
+    const b=zero.step({...input,settings:{...settings,latencyCompensationMs:0}});
+    assert.deepEqual(JSON.parse(JSON.stringify(a)),JSON.parse(JSON.stringify(b)));
+    const c=huge.step({...input,settings:{...settings,latencyCompensationMs:9999}});
+    assert.ok(c.latencyMs<=300);
+    assert.ok(c.latencyMs-a.latencyMs<=120);
+  }
 });
