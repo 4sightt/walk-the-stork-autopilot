@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.3.4",
-  "description": "WAFlash autoplay with fixed balance policy and optional body-angle tracking.",
+  "version": "0.3.5",
+  "description": "WAFlash stork autopilot with optional pose control and bounded prediction-latency compensation.",
   "permissions": [
     "debugger"
   ],

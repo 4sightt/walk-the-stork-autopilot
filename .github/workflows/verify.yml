@@ -5,6 +5,7 @@ on:
     branches:
       - codex/port-fixed-balance-policy
       - codex/waflash-body-pose-tracking
+      - codex/waflash-latency-compensation
   pull_request:
 
 permissions:

@@ -71,7 +71,13 @@
       }
       const measuredA=state.responseN>=8 && state.signedResponse>.025
         ? clamp(state.signedResponse/(state.avgIntervalMs/1000),.28,1.5) : .6;
-      const latencyS=clamp((state.avgIntervalMs/1000)*(.45+.25*damping),.07,.30);
+      // WAFlash screenshots show the strongest action/pose association roughly
+      // 2-3 frames later (about 100 ms per frame). A bounded additional horizon
+      // is an experimental compensation, not a measured physical delay.
+      // Absent/zero latencyCompensationMs exactly preserves the prior equation.
+      const latencyExtraS=clamp(normal(settings.latencyCompensationMs,0),0,120)/1000;
+      const latencyS=clamp(
+        (state.avgIntervalMs/1000)*(.45+.25*damping)+latencyExtraS,.07,.30);
       const stopping=sign(speed)*Math.min(speed*speed/(2*measuredA),.16);
       const projected=err+speed*latencyS+stopping;
       const gainFactor=clamp(gain/11,.55,1.7);
@@ -126,7 +132,10 @@
   // target is game-specific: WAFlash's upright/ready pose centers the round
   // head near 0.54, while a target from a different stork graphic biases it.
   // This 0.54 value is a starting calibration, not a measured long-run optimum.
-  const settings=Object.freeze({gain:8,damping:1.1,center:0.54,invert:false});
+  // Head and body position processing remain unchanged. Only the WAFlash
+  // prediction horizon is extended by a conservative 100 ms.
+  const settings=Object.freeze({gain:8,damping:1.1,center:0.54,invert:false,
+    latencyCompensationMs:100});
   function create() {
     const core=globalThis.__storkAutopilotFixedCore.create();
     let last=null;

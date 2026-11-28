@@ -79,7 +79,9 @@
         : '미감지') +
         ' · 각도 ' + (Number.isFinite(run.pose?.angle) ? run.pose.angle.toFixed(3) : '—') +
         ' · 기준각 ' + (Number.isFinite(run.pose?.reference) ? run.pose.reference.toFixed(3) : '—'),
-      '관측 데이터 ' + (run.trace?.length || 0) + '프레임',
+      '관측 데이터 ' + (run.trace?.length || 0) + '프레임' +
+        ' · 예측 지연 ' + (Number.isFinite(run.predictionLatencyMs)
+          ? run.predictionLatencyMs + 'ms' : '—'),
       '마지막 입력 ' + (input ? input.label + ' · ' + input.ms + 'ms' : '—'),
       ...run.events
     ].join('\n');
@@ -143,7 +145,7 @@
   $('exportTrace').addEventListener('click', () => {
     if (!run || run.active || !run.trace.length) return;
     const columns = ['run','t','mode','signal','headX','headY','bodyX','bodyY',
-      'angle','reference','pseudoX','baselineForecast','poseForecast','action','holdMs'];
+      'angle','reference','pseudoX','baselineForecast','poseForecast','latencyMs','action','holdMs'];
     const rows = run.trace.map(frame =>
       columns.map(key => Number.isFinite(frame[key]) ? frame[key] : (frame[key] ?? '')).join(','));
     const csv = [columns.join(','), ...rows].join('\r\n') + '\r\n';
@@ -321,12 +323,13 @@
         s.poseController.missing();
         s.poseMissing++;
       }
+      s.predictionLatencyMs=selected.latencyMs;
       s.trace.push({
         run:s.completed+1,t:capturedAt,mode:s.controlMode,signal:s.activeSignal,
         headX:s.head.x,headY:s.head.y,bodyX:s.pose?.body?.x,bodyY:s.pose?.body?.y,
         angle:s.pose?.angle,reference:s.pose?.reference,pseudoX:s.pose?.signal?.x,
         baselineForecast:base.projected,poseForecast:poseDecision?.projected,
-        action:selected.action,holdMs:selected.holdMs
+        latencyMs:selected.latencyMs,action:selected.action,holdMs:selected.holdMs
       });
       if(s.trace.length>2400)s.trace.shift();
       return { status: s.activeSignal === 'pose'
