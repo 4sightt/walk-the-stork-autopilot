@@ -5,6 +5,7 @@
   if (location.origin !== 'https://waflash.org' || !/^\/2825\/?$/.test(location.pathname)) return;
   const vision = globalThis.__storkAutopilotVision;
   const policy = globalThis.__storkAutopilotCore;
+  const metrics = globalThis.__storkAutopilotMetrics;
   const canvas = document.createElement('canvas');
   canvas.width = vision.width;
   canvas.height = vision.height;
@@ -26,9 +27,17 @@
     'button:disabled{opacity:.42;cursor:default}',
     '#continuous{background:#245e50}#stop{flex:.6;background:#6b3543}',
     'details{color:#c3d3e5}pre{white-space:pre-wrap;margin:5px 0}',
+    'select{background:#293a4f;color:#f1f5fa;border:1px solid #6b819a;border-radius:5px;padding:5px;flex:1}',
+    '#metrics-summary{color:#b5d2c5}',
     '</style>',
     '<section><h3>Walk the Stork Autopilot</h3>',
     '<p id="status" role="status">자동 시작 대기</p><p id="count"></p>',
+    '<div class="row"><label for="policy">균형 정책</label><select id="policy">',
+    '<option value="predictive" selected>예측·제동 후보</option>',
+    '<option value="baseline">기준 0.3</option></select></div>',
+    '<p id="metrics-summary"></p>',
+    '<div class="row"><button id="runsCsv">주행 요약 CSV</button>',
+    '<button id="framesCsv">프레임 CSV</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
     '<details id="details"><summary>진단</summary><pre id="diagnostic"></pre></details></section>'
@@ -54,6 +63,17 @@
     $('count').textContent = '완료한 판 ' + (run?.completed || 0);
     $('single').disabled = $('continuous').disabled = !!run?.active;
     $('stop').disabled = !run?.active || run.cancelled;
+    $('policy').disabled = !!run?.active;
+    const summary = metrics?.snapshot();
+    if (summary) {
+      const format = (key,label) => {
+        const p = summary.policies[key];
+        return label + ' ' + p.completed + '판' +
+          (p.medianSec == null ? '' : ' · 중앙 ' + p.medianSec + '초');
+      };
+      $('metrics-summary').textContent = format('baseline','기준') + ' / ' +
+        format('predictive','후보') + ' · 게임 거리 미측정';
+    }
     if (!$('details').open || !run) return;
 
     const formatRect = rect => rect && [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(', ');
@@ -64,6 +84,9 @@
       '화면 ' + labels[run.scene] + ' · 경계 ' + (bounds || '—'),
       ...(bounds ? ['캔버스 ' + formatRect(run.geometry.canvasRect)] : []),
       '머리 ' + (head || '—') + ' · 판 내 감지 ' + run.tracked,
+      '제어 정책 ' + run.policyMode + ' · 예측 ' +
+        (run.decision?.projected?.toFixed(4) ?? '—') + ' · 속도 ' +
+        (run.decision?.speed?.toFixed(4) ?? '—'),
       '마지막 입력 ' + (input ? input.label + ' · ' + input.ms + 'ms' : '—'),
       ...run.events
     ].join('\n');
@@ -75,6 +98,8 @@
   }
 
   function finish(s, reason) {
+    if (s.walking) metrics?.finishRun('interrupted', Date.now());
+    s.walking = false;
     s.active = false;
     s.head = null;
     status = reason;
@@ -84,10 +109,13 @@
 
   function begin(continuous) {
     if (run?.active || document.hidden) return;
+    const selected = $('policy').value || 'predictive';
     const s = {
-      id: crypto.randomUUID(), active: true, cancelled: false, continuous, scene: 'unknown',
+      id: crypto.randomUUID(), active: true, cancelled: false, continuous,
+      policyMode: selected, scene: 'unknown',
       sceneCount: 0, sceneSince: 0, completed: 0, tracked: 0, head: null, geometry: null, input: null,
-      controller: policy.create(), walking: false, pending: null, authorized: null,
+      controller: policy.create(selected), walking: false, pending: null, authorized: null,
+      decision: null, missingFrames: 0,
       lastHeadAt: 0, lastKnownAt: Date.now(), events: []
     };
     run = s;
@@ -121,6 +149,8 @@
   $('continuous').addEventListener('click', () => begin(true));
   $('stop').addEventListener('click', () => { void stop('사용자 정지'); });
   $('details').addEventListener('toggle', render);
+  $('runsCsv').addEventListener('click', () => metrics?.download('runs'));
+  $('framesCsv').addEventListener('click', () => metrics?.download('frames'));
   $('details').addEventListener('mousedown', event => {
     if (run?.active && event.target.tagName === 'SUMMARY') event.preventDefault();
   });
@@ -226,7 +256,10 @@
       if (now - s.lastKnownAt > (s.walking ? 4200 : 23000)) {
         return stopWith('게임 화면을 확인하지 못함 · 안전 정지');
       }
-      if (s.walking) s.controller = policy.create();
+      if (s.walking) {
+        s.missingFrames++;
+        metrics?.record(capturedAt, null, null);
+      }
       return { status: s.geometry ? '게임 화면 판정 대기' : '게임 영역이 화면에 들어오도록 스크롤하거나 확대 비율을 낮춰 주세요' };
     }
     s.lastKnownAt = now;
@@ -235,19 +268,29 @@
         s.walking = true;
         s.tracked = 0;
         s.lastHeadAt = now;
-        s.controller = policy.create();
+        s.controller = policy.create(s.policyMode);
+        s.missingFrames = 0;
+        metrics?.beginRun(s.policyMode, capturedAt);
       }
       const last = s.head;
       s.head = tracker.find(image, last);
       if (!s.head) {
-        s.controller = policy.create();
+        s.missingFrames++;
+        metrics?.record(capturedAt, null, null);
         if (now - s.lastHeadAt > 4200) return stopWith('황새 추적 소실 후 게임 오버 미확인 · 안전 정지');
         return { status: '황새 추적 또는 게임 오버 확인 중' };
       }
       s.lastHeadAt = now;
       s.tracked++;
-      if (!last) return { status: '황새 자세 확인 중' };
-      return { status: '좌우 자동 제어 중', ...s.controller.step(s.head, capturedAt) };
+      const gap = s.missingFrames > 0;
+      s.missingFrames = 0;
+      if (!last) {
+        metrics?.record(capturedAt, s.head, null);
+        return { status: '황새 자세 확인 중' };
+      }
+      s.decision = s.controller.step(s.head, capturedAt, gap);
+      metrics?.record(capturedAt, s.head, s.decision);
+      return { status: '좌우 자동 제어 중', ...s.decision };
     }
 
     // The ready prompt appears before the game accepts the next Space press.
@@ -256,6 +299,7 @@
     }
     if (screen === 'over') {
       if (s.walking) {
+        metrics?.finishRun('gameover', capturedAt);
         s.walking = false;
         s.completed++;
         if (!s.continuous) return stopWith('한 판 종료 · 완료 1회');
