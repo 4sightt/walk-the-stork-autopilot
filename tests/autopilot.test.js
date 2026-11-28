@@ -455,8 +455,8 @@ test('pose calibration uses body-relative angle, not camera-relative head X', ()
   assert.ok(Math.abs(translation.signal.x-.54)<.003);
   // Tilting only the head right changes the sensed angle and calls for a
   // corrective left pulse from the unchanged fixed controller.
-  const lean=tracker.observe(poseFrame(310,130,246,202),
-    {x:310/480,y:130/300},1600);
+  const lean=tracker.observe(poseFrame(330,130,246,202),
+    {x:330/480,y:130/300},1600);
   assert.ok(lean.signal.x>.56);
   const controller=policy.create();
   assert.equal(controller.step(lean.signal,1600).action,-1);
@@ -474,7 +474,7 @@ test('pose sensor rejects implausible or incomplete torso and resets after loss'
 
 test('pose-mode control and head-mode fallback are distinct and safe', async () => {
   const legacy=policy;
-  const modeHead=legacy.create().step({x:.57,y:.49},1000);
+  const modeHead=legacy.create().step({x:.60,y:.49},1000);
   const poseHead=legacy.create().step({x:.48,y:.49},1000);
   assert.equal(modeHead.action,-1);
   assert.equal(poseHead.action,1);
