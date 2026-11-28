@@ -79,9 +79,9 @@
     '<div><label><input id="armFocusTrace" type="checkbox"> 다음 1판의 창·탭 포커스 상세 이벤트 기록</label></div>',
     '<div class="row"><button id="exportEvidence">화면 프레임 ZIP 내보내기</button></div>',
     '<div class="row"><button id="exportFocusTrace">창·탭 포커스 JSON 내보내기</button></div>',
-    '<p style="font-size:11px">포커스는 키보드 입력을 받을 창이나 탭의 상태입니다. 일반 기록에는 요약만 남고, 이미지와 전체 이벤트 JSON은 선택한 경우에만 보존합니다.</p></details>',
+    '<p style="font-size:11px">포커스는 키보드 입력을 받을 창이나 탭의 상태입니다. 일반 기록에는 요약만 남고, 이미지와 전체 이벤트 JSON은 선택한 경우에만 보존합니다.</p>',
     '<p id="focusStatus" role="status"></p>',
-    '<p id="evidenceStatus" role="status"></p><pre id="diagnostic"></pre></details></section>'
+    '<p id="evidenceStatus" role="status"></p><pre id="diagnostic"></pre></details></details></section>'
   ].join('\n');
   document.documentElement.appendChild(root);
   const $ = id => panel.getElementById(id);
