@@ -96,16 +96,71 @@ test('head tracking requires a bounded outline and an eye, and rejects a fallen 
   assert.ok(tracker.find(bird(334, 148, true)));
 });
 
-test('balance control brakes in either direction and clears stale velocity', () => {
-  const left = policy.create();
-  assert.equal(left.step({ x: 0.54 }, 0).action, 0);
-  assert.equal(left.step({ x: 0.56 }, 70).action, -1);
-  assert.equal(left.step({ x: 0.55 }, 600).action, 0);
-  const right = policy.create();
-  right.step({ x: 0.54 }, 0);
-  const correction = right.step({ x: 0.52 }, 70);
-  assert.equal(correction.action, 1);
-  assert.ok(correction.holdMs >= 15 && correction.holdMs <= 58);
+test('fixed preset uses the full legacy controller, not a new balance formula', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(policy.settings)),
+    { gain: 8, damping: 1.1, center: 0.54, invert: false });
+  const controller = policy.create();
+  const left = controller.step({ x: 0.48, y: 0.49 }, 1000);
+  assert.equal(left.action, 1);
+  assert.equal(left.controllerVersion, 'v0.9.1');
+  assert.ok(left.holdMs <= 82);
+  const correction = controller.step({ x: 0.62, y: 0.49 }, 1100);
+  assert.equal(correction.action, -1);
+  assert.ok(correction.holdMs <= 82);
+  assert.ok('stopping' in correction);
+  assert.ok('latencyMs' in correction);
+  assert.ok('cooldown' in correction);
+  assert.ok('estimatedAcceleration' in correction);
+});
+
+test('WAFlash game-specific head target corrects a right-leaning but nearly stationary bird', () => {
+  // On the newer round-head sprite, x≈0.61 is visibly right of the ready
+  // reference and should receive an immediate left correction without needing
+  // a velocity observation; the unchanged original controller formula does it.
+  const bird = policy.create();
+  const d = bird.step({ x: 0.61, y: 0.56 }, 1000);
+  assert.equal(d.action, -1);
+  assert.ok(d.holdMs > 0 && d.holdMs <= 82);
+  assert.ok(d.err > 0.06);
+  const upright = policy.create().step({ x: 0.54, y: 0.49 }, 1000);
+  assert.equal(upright.action, 0);
+});
+
+test('WAFlash observation adapter matches fixed control equations frame by frame', () => {
+  const scope = load('control.js');
+  const direct = scope.__storkAutopilotFixedCore.create();
+  const adapted = scope.__storkAutopilotCore.create();
+  let last = null, velocity = 0, gap = false;
+  const samples = [
+    [0.58, 1000, null, false],
+    [0.60, 1100, { id: 1, action: 1, keyDownAt: 1020, keyUpAt: 1070, actualMs: 50 }, false],
+    [0.62, 1200, { id: 2, action: -1, keyDownAt: 1120, keyUpAt: 1190, actualMs: 70 }, false],
+    [0.585, 1320, { id: 3, action: -1, keyDownAt: 1220, keyUpAt: 1300, actualMs: 80 }, false],
+    [0.58, 1725, null, true],
+    [0.56, 1840, null, false],
+    [0.57, 1920, { id: 4, action: 1, keyDownAt: 1850, keyUpAt: 1900, actualMs: 50 }, false]
+  ];
+  for (const [x, t, input, miss] of samples) {
+    if (miss) { adapted.missing(); gap = true; }
+    const dt = last ? Math.max(.03, Math.min(.4, (t - last.t) / 1000)) : .1;
+    if (last) {
+      const dx = Math.max(-1.1, Math.min(1.1, (x - last.x) / dt));
+      velocity = velocity * .68 + dx * .32;
+    }
+    last = { x, t };
+    const expected = direct.step({
+      t, x, stageLeft: 0, stageWidth: 1, velocity, settings: policy.settings,
+      quality: 3, observationGap: gap, lastInput: input
+    });
+    const actual = adapted.step({ x, y: 0.49 }, t, input);
+    for (const key of ['action', 'holdMs', 'speed', 'projected',
+      'stopping', 'estimatedAcceleration', 'responseSamples',
+      'cooldown', 'coast', 'velocityMethod', 'inputLatencyMs']) {
+      assert.equal(actual[key], expected[key], 'mismatch in ' + key + ' at ' + t);
+    }
+    gap = false;
+  }
+  assert.ok(adapted.summary().responseSamples >= 3);
 });
 
 function contentHarness() {
@@ -202,7 +257,7 @@ test('one start sends Space once per confirmed prompt and retries confirmed game
   assert.equal((await game.see('ready', 400)).command, 'space');
   assert.ok(await game.authorize('space'));
   assert.equal((await game.see('walking')).action, undefined);
-  assert.equal((await game.see('walking')).action, -1);
+  assert.equal((await game.see('walking')).controllerVersion, 'v0.9.1');
   assert.equal((await game.see('walking', 100, false)).action, undefined);
   assert.equal((await game.see('over')).command, undefined);
   assert.equal((await game.see('over')).command, 'retry');
@@ -317,4 +372,39 @@ test('an unverified retry target stops without ever sending mouse input', async 
   await harness.start();
   assert.match(await harness.done, /위치 또는 포커스/);
   assert.deepEqual(harness.log, ['attach', 'detach', 'STORK_STOPPED']);
+});
+
+
+test('Chrome debugger arrow pulses include timing and unique IDs', async () => {
+  const events = [];
+  const listeners = () => ({ addListener() {} });
+  const source = readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
+  let clock = 1000;
+  const scope = {
+    chrome: {
+      runtime: { onMessage: listeners() },
+      tabs: { onActivated: listeners(), onUpdated: listeners(), onRemoved: listeners() },
+      debugger: {
+        onDetach: listeners(),
+        sendCommand: async (_, method, params) => { events.push({ method, ...params }); }
+      }
+    },
+    Date: { now: () => (clock += 22) },
+    setTimeout: fn => { Promise.resolve().then(fn); return 1; },
+    clearTimeout() {}
+  };
+  vm.runInNewContext(source + '\nglobalThis.__testPress = press;', scope);
+  const signal = { aborted: false, addEventListener() {}, removeEventListener() {} };
+  const s = { pulseId: 0, target: { tabId: 1 }, abort: { signal } };
+  const first = await scope.__testPress(s, 'ArrowRight', 82);
+  const second = await scope.__testPress(s, 'ArrowLeft', 70);
+  assert.equal(first.id, 1);
+  assert.equal(first.action, 1);
+  assert.equal(second.id, 2);
+  assert.equal(second.action, -1);
+  assert.equal(first.actualMs, first.keyUpAt - first.keyDownAt);
+  assert.equal(second.actualMs, second.keyUpAt - second.keyDownAt);
+  assert.deepEqual(events.map(event => event.type),
+    ['rawKeyDown', 'keyUp', 'rawKeyDown', 'keyUp']);
+  assert.ok(source.includes('Math.min(82, Math.max(15,'));
 });

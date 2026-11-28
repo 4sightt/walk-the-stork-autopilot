@@ -21,6 +21,12 @@ To update an unpacked installation, replace its files, click **Reload** on its c
 
 Keep the game tab active and the canvas in view. If the panel reports that the game area is partly outside the viewport, scroll to it or zoom out. Switching tabs stops the session. An ambiguous screen or lost track suspends input, and the extension stops if it cannot confirm a valid transition.
 
+## Balance policy
+
+This build uses the established fixed controller formulas with a WAFlash-specific visual target: **gain 8, damping 1.1, target center 0.54, input inversion off**. The controller includes velocity estimation, braking-distance prediction, input-response attribution, short reversal suppression and neutral coasting. The game screen coordinates are normalized before they enter the policy.
+
+The horizontal target is calibrated to the game's ready-pose geometry, **not** optimized against WAFlash distance outcomes. Only the preset target changed; all fixed controller equations remain intact. A different stork graphic or physical response can still require further calibration. Automated start/retry is independent from long-run balance performance.
+
 ## Tests
 
 Run `node --test` from the repository root. The tests use synthetic pixels and mocked Chrome messaging for screen classification, tracking, input sequencing, and stop behavior.
