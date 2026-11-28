@@ -301,23 +301,16 @@ async function recordRound(s, event) {
       runId: s.id + ':' + event.round, sessionId: s.id, round: event.round,
       extensionVersion: chrome.runtime.getManifest().version, controllerVersion: event.controllerVersion,
       mode: event.mode, startedAt: event.at, endedAt: null, endType: 'in_progress',
-      distanceM: null, distanceStatus: 'unverified', scoreScreen: 'unavailable',
-      recordingConfig: { targetRounds: s.targetRounds, saveImages: s.saveImages }
+      distanceM: null, distanceStatus: 'not_collected', scoreScreen: 'not_collected',
+      recordingConfig: { targetRounds: s.targetRounds, metric: 'elapsed_seconds' }
     });
   } else if (event.type === 'game_over' && s.round?.endType === 'in_progress') {
     await writeRound(s, {
       ...s.round, endedAt: event.at, endType: 'confirmed_game_over',
-      distanceKind: 'final', distanceM: Number.isInteger(event.distanceM) &&
-        event.distanceM >= 0 && event.distanceM <= 100000 &&
-        event.distanceStatus === 'auto_verified' ? event.distanceM : null,
-      distanceStatus: Number.isInteger(event.distanceM) &&
-        event.distanceM >= 0 && event.distanceM <= 100000 &&
-        event.distanceStatus === 'auto_verified' ? 'auto_verified' : 'unverified',
-      scoreReadStatus: event.distanceStatus === 'auto_verified' ? 'two-frame-match' : 'unreadable',
-      metrics: withFocusSummary(s, event.metrics),
-      scoreScreen: event.evidence ? 'captured' : 'unavailable',
-      evidence: event.evidence && (s.saveImages || event.distanceStatus !== 'auto_verified')
-        ? event.evidence : undefined
+      distanceKind: 'final', distanceM: null, distanceStatus: 'not_collected',
+      scoreReadStatus: 'not_collected', scoreScreen: 'not_collected',
+      metrics: withFocusSummary(s, event.metrics)
+    
     });
   }
 }
@@ -447,6 +440,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       ? runStore().list(new Set([...sessions.values()].map(s => s.round?.runId)))
       : runStore().setDistance(request.runId, request.distance);
     result.then(records => sendResponse({ ok: true, records }),
+      error => sendResponse({ ok: false, message: error.message }));
+    return true;
+  }
+  if (request?.type === 'STORK_RUNS_CLEAR') {
+    if (sessions.size) {
+      sendResponse({ ok: false, message: '주행 종료 후 기록을 비울 수 있습니다.' });
+      return;
+    }
+    runStore().clearArchived(request.snapshot, new Set()).then(
+      result => sendResponse({ ok: true, ...result }),
       error => sendResponse({ ok: false, message: error.message }));
     return true;
   }
