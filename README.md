@@ -27,6 +27,12 @@ This build uses the established fixed controller formulas with a WAFlash-specifi
 
 The horizontal target is calibrated to the game's ready-pose geometry, **not** optimized against WAFlash distance outcomes. Only the preset target changed; all fixed controller equations remain intact. A different stork graphic or physical response can still require further calibration. Automated start/retry is independent from long-run balance performance.
 
+## WAFlash prediction horizon experiment (0.3.5)
+
+The head-position and torso-angle options both use the established fixed balance controller. For WAFlash, the predictor now adds a **bounded 100 ms** to its expected response horizon (up to a total forecast limit of **300 ms**). This is the *only intended control-policy adjustment* versus 0.3.4; the center, gain, damping, reversal suppression, body tracking, restart and safe stop remain unchanged. The compensation can be disabled in code by setting `latencyCompensationMs: 0`, which restores the previous controller decision path.
+
+This value is a provisional hypothesis based on correlations between key pulses and subsequent sprite motion in session diagnostics, **not a causal estimate of actual keyboard latency**. A longer forecast can also reduce distance. Check the new `latencyMs` diagnostic/CSV field, and compare actual in-game metres over a small number of comparable runs before claiming a gain. Do not treat observation duration as distance.
+
 ## Experimental torso-relative tracking
 
 The default balance policy stays the existing **head-position** controller.
