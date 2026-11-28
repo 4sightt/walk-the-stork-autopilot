@@ -1,0 +1,126 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function load(file) {
+  const scope = {};
+  vm.runInNewContext(readFileSync(path.join(__dirname, '..', file), 'utf8'), scope, { filename: file });
+  return scope;
+}
+const reader = load('score-reader.js').__storkAutopilotScoreReader;
+const metrics = load('run-metrics.js').__storkAutopilotRunMetrics;
+const records = load('run-log.js').__storkAutopilotRunLog;
+
+const glyphs = {
+  0:['01110','10001','10011','10101','11001','10001','01110'],
+  1:['00100','01100','00100','00100','00100','00100','01110'],
+  2:['01110','10001','00001','00010','00100','01000','11111'],
+  3:['11110','00001','00001','01110','00001','00001','11110'],
+  4:['00010','00110','01010','10010','11111','00010','00010'],
+  5:['11111','10000','10000','11110','00001','00001','11110'],
+  6:['00110','01000','10000','11110','10001','10001','01110'],
+  7:['11111','00001','00010','00100','01000','01000','01000'],
+  8:['01110','10001','10001','01110','10001','10001','01110'],
+  9:['01110','10001','10001','01111','00001','00010','11100']
+};
+function image(distance, options = {}) {
+  const w = 480, h = 300, data = new Uint8ClampedArray(w * h * 4).fill(255);
+  const black = (x, y) => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return;
+    const i = (y * w + x) * 4;
+    data[i] = data[i+1] = data[i+2] = 0;
+  };
+  let x = 30;
+  for (const digit of String(distance)) {
+    const rows = glyphs[digit];
+    const scale = 7;
+    for (let y = 0; y < 7; y++) for (let col = 0; col < 5; col++)
+      if (rows[y][col] === '1') for (let dy = 0; dy < scale; dy++)
+        for (let dx = 0; dx < scale; dx++) black(x + col * scale + dx, 30 + y * scale + dy);
+    x += 44;
+  }
+  if (!options.noSuffix) for (let y = 54; y < 76; y++)
+    for (let dx = 0; dx < 23; dx++)
+      if (dx < 4 || dx > 8 && dx < 12 || dx >= 18 || y < 58)
+        black(x + dx, y);
+  return { data };
+}
+
+test('score reader recognizes isolated integer digits and rejects missing suffix', () => {
+  for (const distance of [9, 27, 140, 226]) {
+    const result = reader.read(image(distance));
+    assert.equal(result?.distanceM, distance, 'score ' + distance);
+  }
+  assert.equal(reader.read(image(140, { noSuffix: true })), null);
+  assert.equal(reader.read({ data: new Uint8ClampedArray(480 * 300 * 4).fill(255) }), null);
+  assert.equal(reader.read(null), null);
+});
+
+test('summary metrics keep a bounded tail and separate observed hold errors', () => {
+  const recorder = metrics.create();
+  for (let t = 0; t < 40; t++) {
+    recorder.addFrame({
+      screen: 'walking', t, tracking: t === 1 ? 'head-lost' : t === 2 ? 'reacquired' : 'tracked',
+      poseTracking: t === 3 ? 'lost' : 'tracked',
+      decisionReason: t === 4 ? 'cooldown' : undefined,
+      velocityFallback: t === 5 ? 'jump' : undefined,
+      headRechecked: t === 6,
+      frameIntervalMs: t === 7 ? 421 : 84,
+      pulseId: t + 1, requestedPulseMs: 35,
+      keyDownEventAt: 1000 + t * 100, keyUpEventAt: 1000 + t * 100 + (t === 8 ? 52 : 35)
+    });
+  }
+  const result = recorder.summary();
+  assert.equal(result.frames, 40);
+  assert.equal(result.headMisses, 1);
+  assert.equal(result.headReacquires, 1);
+  assert.equal(result.reversalsBlocked, 1);
+  assert.equal(result.velocityJumps, 1);
+  assert.equal(result.headRechecks, 1);
+  assert.equal(result.pulseCount, 40);
+  assert.equal(result.overshoot10ms, 1);
+  assert.equal(result.maxGapMs, 421);
+  assert.equal(result.tail.length, 12);
+  assert.ok(JSON.stringify(result).length < 2600);
+});
+
+test('verified auto distances count for best and manual corrections remain possible', async () => {
+  const entries = {};
+  const storage = {
+    async get(key) { return key == null ? structuredClone(entries) : { [key]: structuredClone(entries[key]) }; },
+    async set(values) { Object.assign(entries, structuredClone(values)); }
+  };
+  const store = records.createStore(storage);
+  await store.put({
+    runId: 'auto:1', startedAt: 1000, endedAt: 2000, endType: 'confirmed_game_over',
+    distanceKind: 'final', distanceM: 140, distanceStatus: 'auto_verified',
+    metrics: { frames: 300, headMisses: 1 }
+  });
+  await store.put({
+    runId: 'auto:2', startedAt: 3000, endedAt: 4000, endType: 'confirmed_game_over',
+    distanceKind: 'final', distanceM: null, distanceStatus: 'unverified'
+  });
+  assert.equal(records.bestDistance(await store.list(new Set())), 140);
+  await store.setDistance('auto:2', '145');
+  assert.equal(records.bestDistance(await store.list(new Set())), 145);
+  assert.match(records.csv(await store.list(new Set())), /auto_verified/);
+  assert.match(records.csv(await store.list(new Set())), /headMisses/);
+});
+
+test('score crops have a byte budget without deleting compact records', async () => {
+  const entries = {};
+  const storage = {
+    async get(key) { return key == null ? structuredClone(entries) : { [key]: structuredClone(entries[key]) }; },
+    async set(values) { Object.assign(entries, structuredClone(values)); }
+  };
+  const store = records.createStore(storage);
+  await store.put({ runId: 'r:1', startedAt: 1, scoreScreen: 'captured',
+    evidence: 'data:image/png;base64,' + 'A'.repeat(83000) });
+  const kept = (await store.list(new Set()))[0];
+  assert.equal(kept.evidence, undefined);
+  assert.equal(kept.scoreScreen, 'omitted_storage_limit');
+  assert.equal(kept.runId, 'r:1');
+});
