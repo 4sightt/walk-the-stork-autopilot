@@ -238,3 +238,13 @@ test('archived records survive cancellation, active sessions and post-export edi
   await assert.rejects(store.clearArchived(snapshot), /changed/);
   assert.equal((await store.list(new Set())).length, 1);
 });
+
+test('release-facing files use English and the manifest excludes score OCR', () => {
+  for (const file of ['content.js', 'background.js', 'run-log.js', 'README.md']) {
+    assert.doesNotMatch(readFileSync(path.join(__dirname, '..', file), 'utf8'), /[\uac00-\ud7a3]/,
+      file + ' contains non-English UI copy');
+  }
+  const manifest = JSON.parse(readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.version, '0.4.10');
+  assert.equal(manifest.content_scripts[0].js.includes('score-reader.js'), false);
+});
