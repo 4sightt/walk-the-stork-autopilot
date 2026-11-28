@@ -42,14 +42,22 @@ function message(s, type, details = {}) {
 
 async function press(s, label, ms) {
   const key = keys[label];
-  const start = Date.now();
+  const keyDownAt = Date.now();
   try {
     await send(s, 'Input.dispatchKeyEvent', { ...key, type: 'rawKeyDown' });
     await delay(s, ms);
   } finally {
     await send(s, 'Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
   }
-  return { label, ms: Date.now() - start };
+  const keyUpAt = Date.now();
+  const actualMs = keyUpAt - keyDownAt;
+  const action = label === 'ArrowLeft' ? -1 : label === 'ArrowRight' ? 1 : 0;
+  // A unique pulse ID and real key timestamps allow the unchanged
+  // controller to associate a response with one observation interval.
+  return action ? {
+    id: ++s.pulseId, action, keyDownAt, keyUpAt, actualMs,
+    label, ms: actualMs
+  } : { label, ms: actualMs };
 }
 
 async function click(s, { x, y }, label) {
@@ -80,7 +88,7 @@ async function execute(s, reply) {
     throw new Error('알 수 없는 게임 입력');
   }
   if (reply?.action === -1 || reply?.action === 1) {
-    const holdMs = Math.min(65, Math.max(15, Number(reply.holdMs) || 25));
+    const holdMs = Math.min(82, Math.max(15, Number(reply.holdMs) || 25));
     return press(s, reply.action === -1 ? 'ArrowLeft' : 'ArrowRight', holdMs);
   }
   return null;
@@ -143,7 +151,7 @@ async function loop(s) {
 
 async function start(tabId, id) {
   if (sessions.has(tabId)) return { ok: false, message: '이전 자동 주행이 종료되는 중' };
-  const s = { id, target: { tabId }, abort: new AbortController(), attached: false };
+  const s = { id, target: { tabId }, abort: new AbortController(), attached: false, pulseId: 0 };
   sessions.set(tabId, s);
   s.setup = (async () => {
     const tab = await chrome.tabs.get(tabId);
