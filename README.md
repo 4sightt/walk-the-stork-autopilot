@@ -57,6 +57,8 @@ The CSV marks interventions as `reversal-brake`. Use the actual distance on the 
 
 During a walk, the streaming modes switch to regular screenshots after an unclassified screen or 250 ms without a verified head. They resume streaming after the walking screen and head are recognized. Continuous mode still requires two consecutive game-over observations before clicking **TRY AGAIN**. An unresolved screen or lost track can still trigger a safety stop.
 
+In continuous streaming modes, a foreground game can regain keyboard focus once per round if the page itself holds focus during a verified walk. Control waits for fresh frames after recovery. A focus move by the player, a focused control elsewhere on the page, or an inactive window can trigger a safety stop.
+
 **장거리 · 펄스 보정 (시험)** adds a release deadline to the tracking-recovery mode. For arrow pulses of up to 35 ms, it anchors the target to the key-down dispatch and sets an early timer, then waits for the remaining time. This targets excess hold time from command acknowledgement and timer delays. Use the paired browser key events and the game's result screen to compare it with **장거리 · 추적 복귀 (시험)**.
 
 **장거리 · 급반전 제동 (시험)** adds an exception to reversal cooldown. When consecutive verified poses cross neutral in 65–120 ms, the torso must stay close to its prior position and the head must move sideways in the same direction as the crossing. If a velocity jump would otherwise suppress a correction against that motion, this mode requests up to 24 ms of braking. The CSV marks it as `crossing-brake` and the JSON report counts it per round.
@@ -73,6 +75,7 @@ Run `node scripts/analyze-balance.js path/to/diagnostics.csv` to summarize each 
 - `verifiedRecovery` marks the first position-only decision after a verified recovery. The JSON report counts those decisions and how many requested a nonzero pulse.
 - `sceneCheck` marks a forced screenshot for an unclassified screen (`unknown`), extended tracking loss (`head-lost`), or a possible end screen (`game-over`). The JSON report counts each reason per round.
 - `timedPulse` marks decisions that use the release deadline. The JSON report groups short pulses by requested duration and shows the browser key event duration and its difference from the request.
+- `focusState` records a successful canvas recovery or the focus location when a pending arrow was blocked. The JSON report counts recoveries per round.
 - The script screens for a 0.45 rad torso deviation or an 0.08 normalized head deviation, and uses outward speed thresholds of 0.40 rad/s and 0.10 normalized widths/s respectively. It reports opposite swings within 500 ms and skips derivatives across tracking gaps. These thresholds flag observations for review. Timing and motion alone cannot attribute a fall to a pulse.
 - Earlier exports still work. Missing input clocks, suppression reasons, and round-end events limit what can be inferred from those files.
 

@@ -141,6 +141,7 @@
       controller: policy.create(), poseController: createPoseController(controlMode),
       poseTracker: poseVision?.createPoseTracker(), pose: null, poseMissing: 0,
       lastVerifiedPose: null, missedHeads: 0,
+      focusRestoredAt: 0, userMovedFocus: false,
       activeSignal: '—', trace: [], walking: false, pending: null, authorized: null,
       lastHeadAt: 0, lastKnownAt: Date.now(), events: []
     };
@@ -203,7 +204,19 @@
     key[phase] = key[phase] === undefined ? performance.timeOrigin + event.timeStamp : null;
   }
 
-  document.addEventListener('keydown', event => recordKey(event, 'down'), true);
+  document.addEventListener('pointerdown', event => {
+    if (run?.active && event.isTrusted &&
+        event.target !== vision.discoverStage()?.element) run.userMovedFocus = true;
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (run?.active && event.isTrusted && event.code === 'Tab') {
+      run.userMovedFocus = true;
+    }
+    recordKey(event, 'down');
+  }, true);
+  document.addEventListener('focusin', event => {
+    if (run?.active && event.target === vision.discoverStage()?.element) run.userMovedFocus = false;
+  }, true);
   document.addEventListener('keyup', event => recordKey(event, 'up'), true);
 
   function takePulse(s, input) {
@@ -221,7 +234,8 @@
 
   function recordFrame(s, message, screen, decision, previous, pulse, decisionAt) {
     const t = message.capturedAt;
-    const tracking = screen === 'unknown' ? 'scene-unknown'
+    const tracking = decision.focusState === 'restored' ? 'focus-restored'
+      : screen === 'unknown' ? 'scene-unknown'
       : screen !== 'walking' ? undefined
         : !s.head ? 'head-lost'
           : previous.head ? 'tracked' : s.tracked === 1 ? 'warming-up' : 'reacquired';
@@ -249,6 +263,7 @@
       sceneCheck: message.sceneCheck,
       verifiedRecovery: decision.verifiedRecovery,
       timedPulse: decision.timedPulse,
+      focusState: decision.focusState,
       ...pulse,
       ...(decision.controllerVersion ? diagnostics.decisionFields(decision) : {})
     });
@@ -359,6 +374,37 @@
     if (!s.head && now - s.lastHeadAt >= headCheckDelayMs) return 'head-lost';
   }
 
+  function markTrackingGap(s) {
+    s.controller.missing();
+    s.poseController.missing();
+    s.poseTracker?.missing();
+    s.poseMissing++;
+    s.pose = null;
+  }
+
+  function lostFocusState() {
+    if (!document.hasFocus()) return 'inactive-window';
+    return document.activeElement === document.body || document.activeElement === document.documentElement
+      ? 'document' : 'other-element';
+  }
+
+  function restoreCanvasFocus(s, stage, now) {
+    if (!s.continuous || !usesStream(s.controlMode) || s.focusRestoredAt || s.userMovedFocus ||
+        !stage?.isConnected || !s.head || now - s.lastHeadAt > 220 || lostFocusState() !== 'document') {
+      return false;
+    }
+    stage.focus({ preventScroll: true });
+    if (document.activeElement !== stage) return false;
+
+    s.focusRestoredAt = Date.now();
+    s.lastKnownAt = now;
+    s.head = null;
+    s.lastVerifiedPose = null;
+    s.missedHeads = 0;
+    markTrackingGap(s);
+    return true;
+  }
+
   function observe(s, screen, image, now, capturedAt, lastInput) {
     const previous = s.scene;
     if (screen === previous) s.sceneCount++;
@@ -396,13 +442,7 @@
       }
       // Hold the previous policy state, but invalidate velocity attribution
       // until a reliable observation arrives again.
-      if (s.walking) {
-        s.controller.missing();
-        s.poseController.missing();
-        s.poseTracker?.missing();
-        s.poseMissing++;
-        s.pose=null;
-      }
+      if (s.walking) markTrackingGap(s);
       return { status: s.geometry ? '게임 화면 판정 대기' : '게임 영역이 화면에 들어오도록 스크롤하거나 확대 비율을 낮춰 주세요' };
     }
     s.lastKnownAt = now;
@@ -418,16 +458,13 @@
         s.pose = null;
         s.lastVerifiedPose = null;
         s.missedHeads = 0;
+        s.focusRestoredAt = 0;
       }
       const last = s.head;
       s.head = tracker.find(image, last);
       if (!s.head) {
         s.missedHeads++;
-        s.controller.missing();
-        s.poseController.missing();
-        s.poseTracker?.missing();
-        s.poseMissing++;
-        s.pose=null;
+        markTrackingGap(s);
         if (now - s.lastHeadAt > 4200) return stopWith('황새 추적 소실 후 게임 오버 미확인 · 안전 정지');
         return { status: '황새 추적 또는 게임 오버 확인 중' };
       }
@@ -510,29 +547,37 @@
     let image;
     let screen = 'unknown';
     if (current.player && sameGeometry(geometry, current.geometry)) screen = 'player';
-    else if (frame && sameGeometry(geometry, current.geometry) && layoutChange < capturedAt) {
+    else if (frame && sameGeometry(geometry, current.geometry) &&
+        Math.max(layoutChange, s.focusRestoredAt) < capturedAt) {
       image = await readFrame(frame, geometry);
       current = layout();
-      if (sameGeometry(geometry, current.geometry) && layoutChange < capturedAt) screen = vision.scene(image);
+      if (sameGeometry(geometry, current.geometry) &&
+          Math.max(layoutChange, s.focusRestoredAt) < capturedAt) screen = vision.scene(image);
     }
 
     if (run !== s || !s.active || s.cancelled || document.hidden) return stopWith('자동 주행 정지');
     s.geometry = current.geometry;
     const previous = { walking: s.walking, round: s.completed + 1, head: !!s.head, pose: !!s.pose?.signal };
     const pulse = takePulse(s, message.input);
-    const result = observe(s, screen, image, Date.now(), message.observedAt ?? capturedAt, message.input || null);
+    const now = Date.now();
+    const stage = current.stage?.element;
+    const atGame = document.activeElement === stage;
+    const restored = !atGame && previous.walking && screen === 'walking' && restoreCanvasFocus(s, stage, now);
+    const result = restored ? { status: '키보드 포커스 복귀 · 화면 재확인 중', focusState: 'restored' }
+      : observe(s, screen, image, now, message.observedAt ?? capturedAt, message.input || null);
     const decisionAt = Date.now();
-    const focused = !result.action || document.activeElement === current.stage?.element;
+    const lost = result.action && document.activeElement !== stage;
+    if (lost) result.focusState = lostFocusState();
     if (previous.walking || s.walking) {
       recordFrame(s, message, screen, result, previous, pulse, decisionAt);
     }
     if (result.status) status = result.status;
     render();
-    if (!focused) {
+    if (lost) {
       return stopWith('게임이 키보드 포커스를 잃음 · 안전 정지');
     }
     if (result.action) {
-      s.expectedKey = { t: capturedAt, target: current.stage.element,
+      s.expectedKey = { t: capturedAt, target: stage,
         code: result.action < 0 ? 'ArrowLeft' : 'ArrowRight' };
     }
     return result;
@@ -548,7 +593,7 @@
       else {
         const { geometry, player } = layout();
         const stream = usesStream(s.controlMode) && s.walking
-          ? { scrollX: window.scrollX, scrollY: window.scrollY, changedAt: layoutChange,
+          ? { scrollX: window.scrollX, scrollY: window.scrollY, changedAt: Math.max(layoutChange, s.focusRestoredAt),
             sceneCheck: sceneCheck(s, Date.now()), alignTimes: alignsCapture(s.controlMode) }
           : undefined;
         sendResponse({ geometry, player: !!player, stream });

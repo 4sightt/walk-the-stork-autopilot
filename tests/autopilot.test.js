@@ -219,14 +219,19 @@ function contentHarness(options = {}) {
   let poseReference = 0.6;
   let poseX = 0.48;
   let player = null;
+  let windowFocused = true;
+  let canvasFocusable = true;
   let runtimeListener;
   let runId;
   let exportBlob;
   const controls = new Map();
   const documentEvents = new Map();
-  const stage = { element: {}, rect: { left: 30, top: 10, width: 480, height: 300 } };
+  const stage = { element: { isConnected: true }, rect: { left: 30, top: 10, width: 480, height: 300 } };
+  const otherElement = {};
   const document = {
     hidden: false,
+    body: {},
+    hasFocus: () => windowFocused,
     addEventListener(type, fn) { documentEvents.set(type, fn); },
     documentElement: { appendChild() {} },
     createElement(tag) {
@@ -254,7 +259,11 @@ function contentHarness(options = {}) {
     }
   };
   stage.element.scrollIntoView = () => {};
-  stage.element.focus = () => { document.activeElement = stage.element; };
+  stage.element.focus = () => {
+    if (!canvasFocusable || document.activeElement === stage.element) return;
+    document.activeElement = stage.element;
+    documentEvents.get('focusin')({ target: stage.element });
+  };
   const mockVision = {
     width: vision.width,
     height: vision.height,
@@ -307,6 +316,12 @@ function contentHarness(options = {}) {
     setPoseReference: reference => { poseReference = reference; },
     setPoseX: x => { poseX = x; },
     scroll: () => documentEvents.get('scroll')(),
+    blur: () => { document.activeElement = document.body; },
+    focusOutside: () => { document.activeElement = otherElement; },
+    setWindowFocused: focused => { windowFocused = focused; },
+    setCanvasFocusable: focusable => { canvasFocusable = focusable; },
+    canvasFocused: () => document.activeElement === stage.element,
+    outsidePointer: () => documentEvents.get('pointerdown')({ target: document.body, isTrusted: true }),
     layout: () => message('STORK_LAYOUT'),
     authorize: command => message('STORK_AUTHORIZE', { command }),
     time: () => now,
@@ -646,6 +661,61 @@ test('unverified crossings and the comparison mode keep the ordinary cooldown', 
   const reacquired = await gap.see('walking', 70);
   assert.equal(reacquired.crossingBrake, undefined);
   assert.equal(reacquired.action, undefined);
+});
+
+async function startFocusTest(mode = 'crossing', entry = 'continuous') {
+  const game = contentHarness({ mode, headX: 0.62, bodyAvailable: true });
+  game.setPoseX(0.62);
+  game.press(entry);
+  await game.see('walking');
+  assert.equal((await game.see('walking', 80)).action, -1);
+  return game;
+}
+
+test('foreground document blur recovers once per round and waits for fresh observations', async () => {
+  const game = await startFocusTest();
+  game.blur();
+  const restored = await game.see('walking', 80);
+  assert.equal(restored.focusState, 'restored');
+  assert.equal(restored.action, undefined);
+  assert.equal(game.canvasFocused(), true);
+  assert.equal((await game.layout()).stream.changedAt, game.time());
+  assert.equal((await game.see('walking', 0, true, undefined, 'stream')).action, undefined);
+  assert.equal((await game.see('walking', 80, true, undefined, 'screenshot')).action, undefined);
+  const resumed = await game.see('walking', 80, true, undefined, 'stream');
+  assert.equal(resumed.action, -1);
+  assert.equal(resumed.velocityFallback, 'missing');
+
+  game.blur();
+  const repeated = await game.see('walking', 80);
+  assert.equal(repeated.stop, true);
+  assert.equal(repeated.action, undefined);
+  assert.equal(game.canvasFocused(), false);
+  game.finish(repeated.reason);
+  const { analyzeCsv } = require('../scripts/analyze-balance.js');
+  const [round] = analyzeCsv(await game.export());
+  assert.equal(round.focusRecoveries, 1);
+});
+
+test('focus recovery preserves other controls and intentional focus changes', async () => {
+  const cases = [
+    { name: 'other control', change: game => game.focusOutside() },
+    { name: 'inactive window', change: game => game.setWindowFocused(false) },
+    { name: 'outside pointer', change: game => game.outsidePointer() },
+    { name: 'tab navigation', change: game => game.key('keydown', 'Tab', game.time()) },
+    { name: 'failed focus', change: game => game.setCanvasFocusable(false) },
+    { name: 'head mode', mode: 'head' },
+    { name: 'single round', entry: 'single' }
+  ];
+  for (const { name, mode, entry, change } of cases) {
+    const game = await startFocusTest(mode, entry);
+    game.blur();
+    change?.(game);
+    const stopped = await game.see('walking', 80);
+    assert.equal(stopped.stop, true, name);
+    assert.equal(stopped.action, undefined, name);
+    assert.equal(game.canvasFocused(), false, name);
+  }
 });
 
 test('a stream-unknown end screen triggers screenshot confirmation and continuous restart', async () => {

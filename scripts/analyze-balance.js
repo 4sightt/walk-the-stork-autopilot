@@ -306,6 +306,7 @@ function analyzeRun(id, rows) {
     ])),
     supersededScreenshots: decisions.filter(row => row.supersededScreenshot === 'true').length,
     verifiedRecoveries: decisions.filter(row => row.verifiedRecovery === 'true').length,
+    focusRecoveries: rows.filter(row => row.focusState === 'restored').length,
     recoveryPulses: decisions.filter(row => row.verifiedRecovery === 'true' &&
       Math.abs(number(row, 'action')) === 1).length,
     decisionIntervalMs: distribution(decisions.map((row, i) =>

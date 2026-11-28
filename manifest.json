@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.4.4",
-  "description": "WAFlash stork autopilot with verified crossing brakes and continuous walking recovery.",
+  "version": "0.4.5",
+  "description": "WAFlash stork autopilot with keyboard focus recovery for continuous long-distance walking.",
   "permissions": [
     "debugger"
   ],
