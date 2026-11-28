@@ -2,7 +2,7 @@
 
 A Chrome extension for the **[Walk the Stork game on Waflash](https://waflash.org/2825)**. It observes the visible game screen and sends left/right arrow-key pulses to attempt to balance the bird.
 
-**Browser compatibility is under live-game verification.** This build provides explicit start/stop controls, visual head tracking and automatic stopping when tracking is lost. It is not an unattended player.
+**Browser compatibility is under live-game verification.** The extension can press Space to start, click the in-game TRY AGAIN option after a visually confirmed game over, and optionally repeat runs. It stops on ambiguous or failed state transitions.
 
 ## Install
 
@@ -16,12 +16,15 @@ The ZIP is just the delivery format; you do not need to install any additional p
 
 ## Use
 
-1. Click the game player and press **Space** to prepare the stork, then press **Space** again to start walking.
-2. Once the walking scene is visible, press **자동 제어 시작** in the small bottom-left panel.
-3. The extension looks for the outlined round head in screenshots and sends **← / →** to correct balance.
-4. Press **정지** at any time. Tracking loss, switching away from the tab or capture errors also stop automatic input.
+1. Open [Walk the Stork on Waflash](https://waflash.org/2825) and make sure the game has loaded.
+2. Click **한 판 자동 시작** for a single attempt, or **연속 자동 주행** to keep restarting after each confirmed end screen.
+3. The extension automatically focuses the game and presses **Space** to begin. If the game is showing **TRY AGAIN**, it clicks the upper **TRY AGAIN** option (never QUIT), waits for the end screen to disappear, and presses Space.
+4. Once the walking bird's head is detected, the extension sends **← / →** to balance it.
+5. Click **정지** whenever you want to stop.
 
-If the panel cannot find the game area or the head, check that the player is visible, fully loaded and large enough on screen. This version does not automatically choose Flash menu options or restart the game.
+If the game stage cannot be identified, if the end screen does not clear, or if head tracking is lost without a confirmed game over, control stops rather than clicking elsewhere. Switching to another tab also stops it. You can restart manually after a stop.
+
+The repeated-run feature has not yet been verified in a long live session. The extension does not save, upload or submit run scores.
 
 ## Permissions and privacy
 
