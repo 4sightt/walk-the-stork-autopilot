@@ -39,9 +39,18 @@ The default balance policy stays the existing **head-position** controller.
 
 The optional **머리·몸통 기울기 (시험)** setting estimates the bird's torso as an enclosed light region below its verified round head. It calculates the head-to-body angle and establishes an initial pose reference from six consecutive accepted observations. The resulting angle deviation is converted to a normalized input for the **same fixed balance controller**, including its braking and reversal logic. Once a run is calibrated, its neutral angle stays fixed across transient detection losses and timestamp gaps; it is cleared only when the next run starts. If the torso cannot be verified, it uses the original head-position input instead. The operator can revert at any time by selecting the default head-position mode before starting another session.
 
-Open **진단** to see the head, torso, measured angle, reference angle and currently active signal. Stop the session and select **진단 CSV 내보내기** to download up to 2,400 recent control observations (stored in page memory only). The CSV is not uploaded or retained across reloads.
+Body tracking and fallback have been exercised on the live WAFlash page. The torso mode remains experimental and measured distance is needed to compare balance performance between modes.
 
-**Status:** Body detection and translation invariance were tested on artificial screenshots. They have **not** been verified against real WAFlash video frames or measured run distances. This mode is experimental, and worse performance than the default is possible.
+## Diagnose balance failures
+
+Open **진단** to see the head, torso, measured angle, reference angle and active signal. After stopping, select **진단 CSV 내보내기** to download up to 2,400 recent frame and round-event rows. The buffer lives in page memory, so export before starting another session or reloading.
+
+Run `node scripts/analyze-balance.js path/to/diagnostics.csv` to summarize each round. Add `--json` for timing distributions, outward-lean episodes, motion after pulses, opposite swings and suppression counts. The last-five-second window ends at the last decision. A separate field gives the time from that decision to the confirmed game-over screen or session stop. The physical fall can occur between observations.
+
+- `requestedAction` gives the direction before suppression. `decisionReason` identifies a correction, cooldown, coast or deadzone. The analysis counts suppression of a nonzero request separately. Missing observations keep the corresponding decision fields empty.
+- `t` and `captureDoneAt` bound screenshot acquisition. Chrome command send and acknowledgement times are separate from matching trusted key events on the canvas. A blank event time means no unique match. Canvas events establish browser delivery.
+- The script screens for a 0.45 rad torso deviation or an 0.08 normalized head deviation, and uses outward speed thresholds of 0.40 rad/s and 0.10 normalized widths/s respectively. It reports opposite swings within 500 ms and skips derivatives across tracking gaps. These thresholds flag observations for review. Timing and motion alone cannot attribute a fall to a pulse.
+- Earlier exports still work. Missing input clocks, suppression reasons, and round-end events limit what can be inferred from those files.
 
 ## Tests
 
@@ -51,7 +60,7 @@ Run `node --test` from the repository root. The tests use synthetic pixels and m
 
 - **debugger**: Chrome's debugging protocol is used only after you explicitly start, to capture the selected game tab and send real keyboard events. Chrome may display its normal debugging warning.
 - **Site access** is restricted to `waflash.org`. The controller checks the exact `/2825` game path before starting.
-- No external telemetry, remote API, account access or score submission is included.
+- Diagnostics are downloaded locally on request. No external telemetry, remote API, account access or score submission is included.
 - The game and its artwork are not bundled with this repository. Play it on its host website.
 
 ## License

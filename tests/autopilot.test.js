@@ -141,7 +141,12 @@ test('WAFlash observation adapter matches fixed control equations frame by frame
     [0.57, 1920, { id: 4, action: 1, keyDownAt: 1850, keyUpAt: 1900, actualMs: 50 }, false]
   ];
   for (const [x, t, input, miss] of samples) {
-    if (miss) { adapted.missing(); gap = true; }
+    if (miss) {
+      adapted.missing();
+      last = null;
+      velocity = 0;
+      gap = true;
+    }
     const dt = last ? Math.max(.03, Math.min(.4, (t - last.t) / 1000)) : .1;
     if (last) {
       const dx = Math.max(-1.1, Math.min(1.1, (x - last.x) / dt));
@@ -150,7 +155,7 @@ test('WAFlash observation adapter matches fixed control equations frame by frame
     last = { x, t };
     const expected = direct.step({
       t, x, stageLeft: 0, stageWidth: 1, velocity, settings: policy.settings,
-      quality: 3, observationGap: gap, lastInput: input
+      quality: 3, observationGap: gap, lastInput: gap ? null : input
     });
     const actual = adapted.step({ x, y: 0.49 }, t, input);
     for (const key of ['action', 'holdMs', 'speed', 'projected',
@@ -163,6 +168,47 @@ test('WAFlash observation adapter matches fixed control equations frame by frame
   assert.ok(adapted.summary().responseSamples >= 3);
 });
 
+test('reacquisition clears the velocity EMA and skips input learning across the gap', () => {
+  const adapter = policy.create();
+  const step = (x, t, input) => adapter.step({ x, y: 0.49 }, t, input);
+  step(0.54, 1000);
+  assert.ok(step(0.58, 1100).speed > 0);
+  adapter.missing();
+  const pulse = { id: 1, action: 1, keyDownAt: 1120, keyUpAt: 1170, actualMs: 50 };
+  const reacquired = step(0.50, 1300, pulse);
+  assert.equal(reacquired.velocityFallback, 'missing');
+  assert.equal(reacquired.speed, 0);
+  assert.equal(reacquired.stopping, 0);
+  assert.equal(reacquired.responseSamples, 0);
+  const nextPulse = { id: 2, action: 1, keyDownAt: 1320, keyUpAt: 1370, actualMs: 50 };
+  const next = step(0.51, 1400, nextPulse);
+  assert.equal(next.velocityMethod, 'adjacent-position');
+  assert.equal(next.responseSamples, 1);
+});
+
+test('policy diagnostics expose requested direction when coasting and cooldown suppress it', () => {
+  const fixed = load('control.js').__storkAutopilotFixedCore;
+  const step = (core, x, t, velocity = 0) => core.step({
+    x, t, stageLeft: 0, stageWidth: 1, velocity, quality: 0, settings: policy.settings
+  });
+  const coast = step(fixed.create(), 0.64, 1000, -0.32);
+  assert.equal(coast.requestedAction, 1);
+  assert.equal(coast.action, 0);
+  assert.equal(coast.coast, true);
+  assert.equal(coast.cooldown, false);
+  const core = fixed.create();
+  assert.equal(step(core, 0.62, 1000).action, -1);
+  const cooldown = step(core, 0.46, 1100);
+  assert.equal(cooldown.requestedAction, 1);
+  assert.equal(cooldown.action, 0);
+  assert.equal(cooldown.cooldown, true);
+  assert.equal(cooldown.urgent, false);
+  const urgent = step(core, 0.25, 1200);
+  assert.equal(urgent.action, 1);
+  assert.equal(urgent.urgent, true);
+  assert.equal(urgent.cooldown, false);
+});
+
 function contentHarness(options = {}) {
   let now = 1000;
   let screen;
@@ -171,11 +217,13 @@ function contentHarness(options = {}) {
   let player = null;
   let runtimeListener;
   let runId;
+  let exportBlob;
   const controls = new Map();
+  const documentEvents = new Map();
   const stage = { element: {}, rect: { left: 30, top: 10, width: 480, height: 300 } };
   const document = {
     hidden: false,
-    addEventListener() {},
+    addEventListener(type, fn) { documentEvents.set(type, fn); },
     documentElement: { appendChild() {} },
     createElement(tag) {
       if (tag === 'div') {
@@ -193,6 +241,7 @@ function contentHarness(options = {}) {
           }
         };
       }
+      if (tag === 'a') return { click() {}, remove() {} };
       return {
         getContext() {
           return { fillRect() {}, drawImage() {}, getImageData: () => ({ screen, hasHead }) };
@@ -217,9 +266,15 @@ function contentHarness(options = {}) {
     location: { origin: 'https://waflash.org', pathname: '/2825' },
     crypto: { randomUUID: () => 'test-session' },
     Date: { now: () => now },
-    atob, Blob,
+    atob, Blob, performance: { timeOrigin: 0 },
+    setTimeout() {},
+    URL: {
+      createObjectURL(blob) { exportBlob = blob; return 'blob:test'; },
+      revokeObjectURL() {}
+    },
     createImageBitmap: async () => ({ width: 640, height: 450, close() {} }),
     __storkAutopilotVision: mockVision, __storkAutopilotCore: policy,
+    __storkAutopilotDiagnostics: load('diagnostics.js').__storkAutopilotDiagnostics,
     __storkAutopilotPose: {
       createPoseTracker: () => ({
         observe: () => bodyAvailable
@@ -244,12 +299,23 @@ function contentHarness(options = {}) {
     setPlayer: point => { player = point; },
     setBodyAvailable: enabled => { bodyAvailable = enabled; },
     authorize: command => message('STORK_AUTHORIZE', { command }),
-    async see(next, advance = 100, track = true) {
+    time: () => now,
+    key(type, code, time, isTrusted = true) {
+      documentEvents.get(type)({ code, isTrusted, target: stage.element, timeStamp: time });
+    },
+    finish(reason, input) {
+      runtimeListener({ id: runId, type: 'STORK_STOPPED', reason, input }, {}, () => {});
+    },
+    async export() {
+      controls.get('exportTrace').click();
+      return exportBlob?.text();
+    },
+    async see(next, advance = 100, track = true, input) {
       screen = next;
       hasHead = track;
       now += advance;
       const { geometry } = await message('STORK_LAYOUT');
-      return message('STORK_FRAME', { geometry, capturedAt: now, frame: 'AA==' });
+      return message('STORK_FRAME', { geometry, capturedAt: now - 12, captureDoneAt: now - 3, frame: 'AA==', input });
     }
   };
 }
@@ -309,6 +375,50 @@ test('player launch uses only its confirmed button and times out without repeat 
   game.setPlayer(null);
   assert.equal((await game.see('unknown', 12000)).command, undefined);
   assert.equal((await game.see('unknown', 12000)).stop, true);
+});
+
+test('CSV links input to the preceding decision, includes loss and game-over rows, and records the final release', async () => {
+  const game = contentHarness({ headX: 0.65 });
+  const makePulse = (id, now) => ({
+    id, action: -1, decisionT: now - 12, keyDownAt: now + 3, keyDownAckAt: now + 6,
+    keyUpSentAt: now + 34, keyUpAt: now + 37, actualMs: 34
+  });
+  game.press('continuous');
+  await game.see('walking');
+  assert.equal((await game.see('walking')).action, -1);
+  const first = makePulse(1, game.time());
+  game.key('keydown', 'ArrowLeft', first.keyDownAt + 1, false);
+  game.key('keydown', 'ArrowLeft', first.keyDownAt + 2);
+  game.key('keyup', 'ArrowLeft', first.keyUpSentAt + 1);
+  await game.see('walking', 100, false, first);
+  await game.see('walking');
+  await game.see('over');
+  assert.equal((await game.see('over')).command, 'retry');
+  assert.ok(await game.authorize('retry'));
+  await game.see('ready');
+  assert.equal((await game.see('ready', 800)).command, 'space');
+  assert.ok(await game.authorize('space'));
+  await game.see('walking');
+  assert.equal((await game.see('walking')).action, -1);
+  const last = makePulse(2, game.time());
+  game.key('keydown', 'ArrowLeft', last.keyDownAt + 2);
+  game.key('keyup', 'ArrowLeft', last.keyUpSentAt + 1);
+  game.finish('사용자 정지', last);
+
+  const { analyzeCsv } = require('../scripts/analyze-balance.js');
+  const csv = await game.export();
+  const [gameOver, stopped] = analyzeCsv(csv);
+  assert.match(csv, /head-lost/);
+  assert.match(csv, /reacquired/);
+  assert.equal(gameOver.end, 'game-over');
+  assert.equal(gameOver.lastDecisionToEndMs, 400);
+  assert.equal(gameOver.tail.frameIntervalMs.median, 100);
+  assert.equal(gameOver.tail.captureMs.median, 9);
+  assert.equal(gameOver.tail.pulses.domHoldMs.median, 30);
+  assert.equal(gameOver.tail.pulses.decisionToDownSentMs.median, 3);
+  assert.equal(stopped.end, 'session-stop');
+  assert.equal(stopped.tail.pulses.domHoldMs.median, 30);
+  assert.equal(stopped.tail.pulses.domDownToObservationMs.n, 0);
 });
 
 function debuggerHarness(input, authorization) {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "WAFlash stork autopilot with optional pose control and bounded prediction-latency compensation.",
   "permissions": [
     "debugger"
@@ -21,6 +21,7 @@
         "vision.js",
         "control.js",
         "pose.js",
+        "diagnostics.js",
         "content.js"
       ],
       "run_at": "document_idle"
