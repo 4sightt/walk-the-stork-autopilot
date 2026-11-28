@@ -51,7 +51,9 @@ The CSV marks interventions as `reversal-brake`. Use the actual distance on the 
 
 **장거리 · 실시간 관측 (시험)** runs the center-damping controller on fresh frames from Chrome's [DevTools screencast](https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-startScreencast) during each walk. Frames must match the viewport and follow the last key release. The extension takes a regular screenshot when a fresh frame is unavailable, and during the start and retry screens.
 
-**장거리 · 관측 보정 (시험)** uses the same controller. It starts a fallback screenshot after a short wait for a fresh stream frame. An eligible frame can reach the controller while the screenshot is still in flight. The extension limits screenshot work to one request at a time. For a screenshot used in play, the midpoint of the request and reply estimates the observation time for velocity calculations. Both streaming modes confirm an initial game-over detection with a regular screenshot before retrying.
+**장거리 · 관측 보정 (시험)** uses the same controller. It starts a fallback screenshot after a short wait for a fresh stream frame. An eligible frame can reach the controller while the screenshot is still in flight. The extension limits screenshot work to one request at a time. For a screenshot used in play, the midpoint of the request and reply estimates the observation time for velocity calculations. The streaming modes confirm an initial game-over detection with a regular screenshot before retrying.
+
+**장거리 · 추적 복귀 (시험)** adds early recovery to capture alignment. After one missed head observation, it can resume as soon as the head and torso both match the last verified walking pose within 220 ms. The first correction uses the current pose and can request at most 32 ms of input. The next valid observation can estimate velocity again from the new pair. Other losses use the ordinary tracking wait.
 
 ## Diagnose balance failures
 
@@ -62,6 +64,7 @@ Run `node scripts/analyze-balance.js path/to/diagnostics.csv` to summarize each 
 - `requestedAction` gives the direction before suppression. `decisionReason` identifies a correction, cooldown, coast, deadzone or early reversal brake. The analysis counts suppression of a nonzero request separately. Missing observations keep the corresponding decision fields empty.
 - For a screenshot, `t` is the acquisition request time. For a streamed frame, `t` is the frame swap time. `captureDoneAt` records when the frame reaches the extension. The analyzer groups these timings by `captureSource` and reports the decision interval separately. Chrome command send and acknowledgement times are separate from matching trusted key events on the canvas. A blank event time means no unique match. Canvas events establish browser delivery.
 - `observedAt` records the midpoint estimate used for a fallback screenshot in capture alignment mode. `supersededScreenshot` marks decisions that used a newer stream frame that arrived while the screenshot was in flight. The JSON report includes the time from the first game-over detection to confirmation.
+- `verifiedRecovery` marks the first position-only decision after a verified recovery. The JSON report counts those decisions and how many requested a nonzero pulse.
 - The script screens for a 0.45 rad torso deviation or an 0.08 normalized head deviation, and uses outward speed thresholds of 0.40 rad/s and 0.10 normalized widths/s respectively. It reports opposite swings within 500 ms and skips derivatives across tracking gaps. These thresholds flag observations for review. Timing and motion alone cannot attribute a fall to a pulse.
 - Earlier exports still work. Missing input clocks, suppression reasons, and round-end events limit what can be inferred from those files.
 

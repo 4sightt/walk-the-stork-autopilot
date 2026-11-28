@@ -280,6 +280,9 @@ function analyzeRun(id, rows) {
     dampedPulses: decisions.filter(row => number(row, 'unshapedHoldMs') !== null).length,
     captureSources,
     supersededScreenshots: decisions.filter(row => row.supersededScreenshot === 'true').length,
+    verifiedRecoveries: decisions.filter(row => row.verifiedRecovery === 'true').length,
+    recoveryPulses: decisions.filter(row => row.verifiedRecovery === 'true' &&
+      Math.abs(number(row, 'action')) === 1).length,
     decisionIntervalMs: distribution(decisions.map((row, i) =>
       span(number(row, 'decisionAt'), number(decisions[i - 1], 'decisionAt')))),
     holdRequestedMs: distribution(decisions.filter(row => number(row, 'action')).map(row => number(row, 'holdMs'))),

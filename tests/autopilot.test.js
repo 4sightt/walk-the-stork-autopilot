@@ -213,7 +213,10 @@ function contentHarness(options = {}) {
   let now = 1000;
   let screen;
   let hasHead = true;
+  let headX = options.headX ?? 0.57;
   let bodyAvailable = !!options.bodyAvailable;
+  let bodyX = 0.49;
+  let poseReference = 0.6;
   let poseX = 0.48;
   let player = null;
   let runtimeListener;
@@ -260,7 +263,7 @@ function contentHarness(options = {}) {
     pointOn: () => true,
     retryPoint: vision.retryPoint,
     scene: pixels => pixels.screen,
-    createTracker: () => ({ find: pixels => pixels.hasHead ? { x: options.headX ?? 0.57, y: 0.49 } : null })
+    createTracker: () => ({ find: pixels => pixels.hasHead ? { x: headX, y: 0.49 } : null })
   };
   load('content.js', {
     document, innerWidth: 640, innerHeight: 450, window: { scrollX: 12, scrollY: 30, addEventListener() {} },
@@ -279,8 +282,8 @@ function contentHarness(options = {}) {
     __storkAutopilotPose: {
       createPoseTracker: () => ({
         observe: () => bodyAvailable
-          ? { signal: { x: poseX, y: 0.49 }, body: { x: 0.49, y: 0.65 },
-              angle: 0.4, reference: 0.6 } : null,
+          ? { signal: { x: poseX, y: 0.49 }, body: { x: bodyX, y: 0.65 },
+              angle: 0.4, reference: poseReference } : null,
         missing() {}, reset() {}
       })
     },
@@ -298,8 +301,12 @@ function contentHarness(options = {}) {
     press: mode => controls.get(mode).click(),
     count: () => controls.get('count').textContent,
     setPlayer: point => { player = point; },
+    setHeadX: x => { headX = x; },
     setBodyAvailable: enabled => { bodyAvailable = enabled; },
+    setBodyX: x => { bodyX = x; },
+    setPoseReference: reference => { poseReference = reference; },
     setPoseX: x => { poseX = x; },
+    scroll: () => documentEvents.get('scroll')(),
     layout: () => message('STORK_LAYOUT'),
     authorize: command => message('STORK_AUTHORIZE', { command }),
     time: () => now,
@@ -493,6 +500,65 @@ test('capture alignment sends the midpoint to the controller while retaining the
   const fallback = rows.map(row => row.split(',')).find(row => row[columns.indexOf('captureSource')] === 'screenshot');
   assert.equal(Number(fallback[columns.indexOf('t')]), fallbackRequestAt);
   assert.equal(Number(fallback[columns.indexOf('observedAt')]), fallbackRequestAt + 34);
+});
+
+test('verified single-frame recovery applies a bounded correction and seeds adjacent velocity', async () => {
+  const game = contentHarness({ mode: 'recover', headX: 0.54, bodyAvailable: true });
+  game.setPoseX(0.54);
+  game.press('continuous');
+  assert.equal((await game.see('walking')).action, undefined);
+  assert.equal((await game.layout()).stream.alignTimes, true);
+  assert.equal((await game.see('walking', 80)).action, 0);
+  assert.equal((await game.see('walking', 80, false)).action, undefined);
+
+  game.setHeadX(0.58);
+  game.setPoseX(0.665);
+  const recovered = await game.see('walking', 80);
+  assert.equal(recovered.verifiedRecovery, true);
+  assert.equal(recovered.action, -1);
+  assert.equal(recovered.holdMs, 32);
+  assert.equal(recovered.speed, 0);
+  assert.equal(recovered.velocityFallback, 'missing');
+
+  game.setPoseX(0.685);
+  const next = await game.see('walking', 80);
+  assert.equal(next.verifiedRecovery, undefined);
+  assert.equal(next.velocityMethod, 'adjacent-position');
+  assert.equal(next.velocityDtMs, 80);
+  assert.ok(next.speed > 0);
+
+  game.finish('사용자 정지');
+  const { analyzeCsv } = require('../scripts/analyze-balance.js');
+  const [round] = analyzeCsv(await game.export());
+  assert.equal(round.verifiedRecoveries, 1);
+  assert.equal(round.recoveryPulses, 1);
+});
+
+test('early recovery requires a recent, continuous walking pose in recovery mode', async () => {
+  const cases = [
+    { name: 'two losses', afterLoss: game => game.see('walking', 60, false) },
+    { name: 'expired anchor', advance: 161 },
+    { name: 'missing torso', afterLoss: game => game.setBodyAvailable(false) },
+    { name: 'distant head', afterLoss: game => game.setHeadX(0.62) },
+    { name: 'distant torso', afterLoss: game => game.setBodyX(0.57) },
+    { name: 'changed torso reference', afterLoss: game => game.setPoseReference(0.7) },
+    { name: 'ambiguous screen', afterLoss: game => game.see('unknown', 40) },
+    { name: 'changed viewport', afterLoss: game => game.scroll() },
+    { name: 'comparison mode', mode: 'synced' }
+  ];
+  for (const { name, mode = 'recover', advance = 80, afterLoss } of cases) {
+    const game = contentHarness({ mode, headX: 0.54, bodyAvailable: true });
+    game.setPoseX(0.54);
+    game.press('continuous');
+    await game.see('walking');
+    await game.see('walking', 80);
+    await game.see('walking', 60, false);
+    await afterLoss?.(game);
+    game.setPoseX(0.665);
+    const next = await game.see('walking', advance);
+    assert.equal(next.verifiedRecovery, undefined, name);
+    assert.equal(next.action, undefined, name);
+  }
 });
 
 test('one start sends Space once per confirmed prompt and retries confirmed game over', async () => {

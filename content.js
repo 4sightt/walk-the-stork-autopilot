@@ -38,7 +38,8 @@
     '<option value="distance">장거리 · 선제 제동 (시험)</option>',
     '<option value="damped">장거리 · 중심 감쇠 (시험)</option>',
     '<option value="fast">장거리 · 실시간 관측 (시험)</option>',
-    '<option value="synced">장거리 · 관측 보정 (시험)</option></select></div>',
+    '<option value="synced">장거리 · 관측 보정 (시험)</option>',
+    '<option value="recover">장거리 · 추적 복귀 (시험)</option></select></div>',
     '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
@@ -53,9 +54,11 @@
   const modeLabels = {
     head: '머리 위치 기준', pose: '몸통 기울기 시험',
     distance: '장거리 선제 제동 시험', damped: '장거리 중심 감쇠 시험',
-    fast: '장거리 실시간 관측 시험', synced: '장거리 관측 보정 시험'
+    fast: '장거리 실시간 관측 시험', synced: '장거리 관측 보정 시험',
+    recover: '장거리 추적 복귀 시험'
   };
-  const usesStream = mode => mode === 'fast' || mode === 'synced';
+  const alignsCapture = mode => mode === 'synced' || mode === 'recover';
+  const usesStream = mode => mode === 'fast' || alignsCapture(mode);
   const createPoseController = mode => policy.create({
     earlyBrake: mode === 'distance',
     centerDamping: mode === 'damped' || usesStream(mode)
@@ -131,6 +134,7 @@
       sceneCount: 0, sceneSince: 0, completed: 0, tracked: 0, head: null, geometry: null, input: null,
       controller: policy.create(), poseController: createPoseController(controlMode),
       poseTracker: poseVision?.createPoseTracker(), pose: null, poseMissing: 0,
+      lastVerifiedPose: null, missedHeads: 0,
       activeSignal: '—', trace: [], walking: false, pending: null, authorized: null,
       lastHeadAt: 0, lastKnownAt: Date.now(), events: []
     };
@@ -236,6 +240,7 @@
       captureDoneAt: message.captureDoneAt, decisionAt, frameIntervalMs,
       captureSource: message.captureSource,
       observedAt: message.observedAt, supersededScreenshot: message.supersededScreenshot,
+      verifiedRecovery: decision.verifiedRecovery,
       ...pulse,
       ...(decision.controllerVersion ? diagnostics.decisionFields(decision) : {})
     });
@@ -308,6 +313,18 @@
     return null;
   }
 
+  function confirmsRecovery(s, capturedAt) {
+    const anchor = s.lastVerifiedPose;
+    if (s.missedHeads !== 1 || !anchor || !s.pose?.signal || !s.pose.body ||
+      anchor.reference !== s.pose.reference) {
+      return false;
+    }
+    const gap = capturedAt - anchor.t;
+    const distance = (first, next) => Math.hypot(first.x - next.x, first.y - next.y);
+    return gap > 0 && gap <= 220 && anchor.t >= layoutChange &&
+      distance(anchor.head, s.head) <= 0.075 && distance(anchor.body, s.pose.body) <= 0.075;
+  }
+
   function observe(s, screen, image, now, capturedAt, lastInput) {
     const previous = s.scene;
     if (screen === previous) s.sceneCount++;
@@ -318,7 +335,11 @@
       if (screen !== 'unknown') note(s, labels[screen]);
     }
 
-    if (screen !== 'walking') s.head = null;
+    if (screen !== 'walking') {
+      s.head = null;
+      s.lastVerifiedPose = null;
+      s.missedHeads = 0;
+    }
     const pending = s.pending;
     if (pending) {
       const advanced =
@@ -361,10 +382,13 @@
         s.poseTracker?.reset();
         s.poseMissing = 0;
         s.pose = null;
+        s.lastVerifiedPose = null;
+        s.missedHeads = 0;
       }
       const last = s.head;
       s.head = tracker.find(image, last);
       if (!s.head) {
+        s.missedHeads++;
         s.controller.missing();
         s.poseController.missing();
         s.poseTracker?.missing();
@@ -378,7 +402,15 @@
       const usePose = s.controlMode !== 'head';
       s.pose = usePose
         ? s.poseTracker?.observe(image, s.head, capturedAt) ?? null : null;
-      if (!last) {
+      const useRecovery = s.controlMode === 'recover';
+      const verifiedRecovery = useRecovery && !last && confirmsRecovery(s, capturedAt);
+      s.missedHeads = 0;
+      if (useRecovery) {
+        s.lastVerifiedPose = s.pose?.signal && s.pose.body && Number.isFinite(s.pose.reference)
+          ? { t: capturedAt, head: s.head, body: s.pose.body, reference: s.pose.reference }
+          : null;
+      }
+      if (!last && !verifiedRecovery) {
         s.controller.missing();
         s.poseController.missing();
         return { status: '황새 자세 확인 중' };
@@ -400,9 +432,12 @@
         s.poseMissing++;
       }
       s.predictionLatencyMs=selected.latencyMs;
-      const motionStatus = s.controlMode === 'pose' ? '몸통 기울기 제어 중' : '장거리 제어 중';
+      const motionStatus = verifiedRecovery ? '추적 복귀 · 장거리 제어 중'
+        : s.controlMode === 'pose' ? '몸통 기울기 제어 중' : '장거리 제어 중';
       return { status: s.activeSignal === 'pose'
         ? motionStatus : usePose ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected,
+        holdMs: verifiedRecovery ? Math.min(selected.holdMs, 32) : selected.holdMs,
+        verifiedRecovery: verifiedRecovery || undefined,
         baselineForecast: base.projected, poseForecast: poseDecision?.projected };
     }
 
@@ -477,7 +512,7 @@
         const { geometry, player } = layout();
         const stream = usesStream(s.controlMode) && s.walking
           ? { scrollX: window.scrollX, scrollY: window.scrollY, changedAt: layoutChange,
-            confirmOver: s.scene === 'over', alignTimes: s.controlMode === 'synced' }
+            confirmOver: s.scene === 'over', alignTimes: alignsCapture(s.controlMode) }
           : undefined;
         sendResponse({ geometry, player: !!player, stream });
       }
