@@ -18,7 +18,7 @@
   // margin prevents guessing when two digits look almost identical.
   const positions = Array.from({ length: 7 }, (_, y) =>
     Array.from({ length: 5 }, (_, x) => [x, y])).flat();
-  function features(bits, box, threshold = 0.21) {
+  function features(bits, box, threshold = 0.56) {
     const values = [];
     for (const [x, y] of positions) {
       let count = 0, dark = 0;
