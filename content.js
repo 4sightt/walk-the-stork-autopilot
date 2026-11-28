@@ -9,6 +9,8 @@
   const diagnostics = globalThis.__storkAutopilotDiagnostics;
   const runLog = globalThis.__storkAutopilotRunLog;
   const frameEvidence = globalThis.__storkAutopilotFrameEvidence;
+  const scoreReader = globalThis.__storkAutopilotScoreReader;
+  const roundMetrics = globalThis.__storkAutopilotRunMetrics;
   const canvas = document.createElement('canvas');
   canvas.width = vision.width;
   canvas.height = vision.height;
@@ -39,6 +41,11 @@
     '<section><h3>Walk the Stork Autopilot</h3>',
     '<p id="status" role="status">자동 시작 대기</p><p id="count"></p>',
     '<p id="modeStatus">제어 방식 · 스트림 대기</p>',
+    '<div class="row"><label><input id="autoSave" type="checkbox" checked> 판별 결과 자동 저장</label></div>',
+    '<div class="row"><label for="maxRounds">연속 주행 판수 (1~100)</label>',
+    '<input id="maxRounds" type="number" min="1" max="100" step="1" value="10" style="width:65px"></div>',
+    '<div><label><input id="saveImages" type="checkbox"> 확인된 거리의 종료 화면도 저장</label></div>',
+    '<p id="saveStatus">요약 기록 자동 저장 · 이미지 선택 저장</p>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
     '<details id="runLog"><summary>판 기록 · 거리 입력</summary>',
@@ -115,12 +122,20 @@
 
   function render() {
     $('status').textContent = status;
-    $('count').textContent = '완료한 판 ' + (run?.completed || 0);
+    $('count').textContent = '완료한 판 ' + (run?.completed || 0) +
+      (run?.active ? ' / ' + run.recordingOptions.targetRounds : '');
     $('single').disabled = !!run?.active || exportingEvidence;
     $('continuous').disabled = $('single').disabled || $('armEvidence').checked || $('armHeadDiagnostics').checked ||
       $('armFocusTrace').checked;
     $('stop').disabled = !run?.active || run.cancelled;
     $('controlMode').disabled = !!run?.active;
+    for (const id of ['autoSave', 'maxRounds']) $(id).disabled = !!run?.active;
+    $('saveImages').disabled = !!run?.active || $('autoSave').checked === false;
+    $('saveStatus').textContent = run?.active
+      ? (run.recordingOptions.save ? '자동 저장 켜짐' : '자동 저장 꺼짐') +
+        ' · ' + run.completed + '/' + run.recordingOptions.targetRounds + '판'
+      : ($('autoSave').checked === false ? '자동 저장 꺼짐 · 기록이 보관되지 않음'
+        : '요약 기록 자동 저장 · 종료 화면 ' + ($('saveImages').checked ? '저장' : '필요할 때만 저장'));
     $('exportTrace').disabled = !!run?.active || !(run?.trace?.length);
     $('armEvidence').disabled = !!run?.active || exportingEvidence;
     $('armHeadDiagnostics').disabled = $('armEvidence').disabled;
@@ -187,7 +202,8 @@
     if (record?.evidence) scoreImage.src = record.evidence;
     else scoreImage.removeAttribute('src');
     $('runResult').textContent = record
-      ? outcomeLabels[record.endType] + ' · ' + (record.distanceM == null ? '거리 미확인' : record.distanceM + ' m')
+      ? outcomeLabels[record.endType] + ' · ' + (record.distanceM == null ? '거리 미확인' :
+        record.distanceM + ' m' + (record.distanceStatus === 'auto_verified' ? ' (자동 판독)' : ' (수동 확인)'))
       : '저장된 판이 없습니다.';
     $('distanceForm').hidden = !record?.distanceKind;
     $('distanceLabel').textContent = record?.distanceKind === 'partial'
@@ -272,8 +288,16 @@
     if (run?.active || document.hidden || exportingEvidence ||
         (continuous && (armed.checked || headDiagnostics.checked || focus.checked))) return;
     const controlMode = selectedMode();
+    const requestedRounds = Number($('maxRounds').value);
+    const recordingOptions = {
+      save: $('autoSave').checked !== false,
+      saveImages: $('saveImages').checked === true,
+      targetRounds: continuous && Number.isInteger(requestedRounds)
+        ? Math.max(1, Math.min(100, requestedRounds)) : continuous ? 10 : 1
+    };
     const s = {
-      id: crypto.randomUUID(), active: true, cancelled: false, continuous, controlMode, scene: 'unknown',
+      id: crypto.randomUUID(), active: true, cancelled: false, continuous, controlMode, recordingOptions,
+      scoreReading: null, scoreRepeat: 0, metrics: null, scene: 'unknown',
       sceneCount: 0, sceneSince: 0, completed: 0, tracked: 0, head: null, geometry: null, input: null,
       controller: policy.create(), poseController: createPoseController(controlMode),
       poseTracker: poseVision?.createPoseTracker(), pose: null, poseMissing: 0,
@@ -306,7 +330,7 @@
     const stage = vision.discoverStage();
     stage?.element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     stage?.element.focus({ preventScroll: true });
-    const startRequest = { type: 'STORK_START', id: s.id };
+    const startRequest = { type: 'STORK_START', id: s.id, recordingOptions };
     if (traceFocus) startRequest.focusDiagnostics = focusSnapshot();
     chrome.runtime.sendMessage(startRequest).then(reply => {
       if (run === s && s.active && !reply?.ok) finish(s, '시작 실패 · ' + (reply?.message || '응답 없음'));
@@ -323,7 +347,8 @@
     status = '안전 정지 중';
     render();
     try {
-      const request = { type: 'STORK_STOP', id: s.id, reason };
+      const request = { type: 'STORK_STOP', id: s.id, reason,
+        metrics: s.metrics?.summary() };
       if (s.focusTraceReady && focusSource) request.focusSource = focusSource;
       await chrome.runtime.sendMessage(request);
       if (run === s && s.active) finish(s, reason);
@@ -336,6 +361,29 @@
   $('continuous').addEventListener('click', () => begin(true));
   $('stop').addEventListener('click', () => { void stop('사용자 정지'); });
   $('controlMode').addEventListener('change', selectedMode);
+  const preferenceKey = 'stork-run-preferences-v1';
+  function storePreferences() {
+    render();
+    if (chrome.storage?.local) void chrome.storage.local.set({
+      [preferenceKey]: {
+        autoSave: $('autoSave').checked !== false,
+        saveImages: $('saveImages').checked === true,
+        maxRounds: Math.max(1, Math.min(100, Number($('maxRounds').value) || 10))
+      }
+    }).catch(() => {});
+  }
+  for (const id of ['autoSave', 'saveImages', 'maxRounds']) {
+    $(id).addEventListener('change', storePreferences);
+  }
+  if (chrome.storage?.local) void chrome.storage.local.get(preferenceKey).then(values => {
+    const saved = values?.[preferenceKey];
+    if (!saved || run?.active) return;
+    $('autoSave').checked = saved.autoSave !== false;
+    $('saveImages').checked = saved.saveImages === true;
+    $('maxRounds').value = String(Number.isInteger(saved.maxRounds) &&
+      saved.maxRounds >= 1 && saved.maxRounds <= 100 ? saved.maxRounds : 10);
+    render();
+  }).catch(() => {});
   $('details').addEventListener('toggle', render);
   $('armEvidence').addEventListener('change', render);
   $('armHeadDiagnostics').addEventListener('change', render);
@@ -468,7 +516,7 @@
     const frameIntervalMs = previous.walking ? t - s.traceFrameT : undefined;
     s.traceFrameT = t;
 
-    return appendTrace(s, {
+    const row = appendTrace(s, {
       run: previous.round, t, mode: s.controlMode, screen,
       event: s.completed >= previous.round ? 'game-over' : previous.walking ? 'frame' : 'run-start',
       tracking, poseTracking,
@@ -489,6 +537,8 @@
       ...pulse,
       ...(decision.controllerVersion ? diagnostics.decisionFields(decision) : {})
     });
+    s.metrics?.addFrame(row);
+    return row;
   }
 
   function layout() {
@@ -686,6 +736,9 @@
       if (!s.walking) {
         s.walking = true;
         s.tracked = 0;
+        s.metrics = roundMetrics?.create();
+        s.scoreReading = null;
+        s.scoreRepeat = 0;
         s.lastHeadAt = now;
         s.controller = policy.create();
         s.poseController = createPoseController(s.controlMode);
@@ -783,6 +836,9 @@
         s.walking = false;
         s.completed++;
         if (!s.continuous) return stopWith('한 판 종료 · 완료 1회');
+        if (s.completed >= s.recordingOptions.targetRounds) {
+          return stopWith('지정 판수 ' + s.completed + '판 완료 · 자동 정지');
+        }
       }
       return { status: '게임 오버 · TRY AGAIN 클릭', ...command(s, 'retry', screen, now) };
     }
@@ -817,6 +873,15 @@
     if (run !== s || !s.active || s.cancelled || document.hidden) return stopWith('자동 주행 정지');
     s.geometry = current.geometry;
     const previous = { walking: s.walking, round: s.completed + 1, head: !!s.head, pose: !!s.pose?.signal };
+    if (previous.walking && screen === 'over') {
+      const read = scoreReader?.read(image);
+      if (read && read.distanceM === s.scoreReading?.distanceM) {
+        s.scoreRepeat++;
+      } else {
+        s.scoreReading = read || null;
+        s.scoreRepeat = read ? 1 : 0;
+      }
+    }
     const pulse = takePulse(s, message.input);
     const now = Date.now();
     const stage = current.stage?.element;
@@ -842,7 +907,12 @@
         controllerVersion: s.controller.summary().controllerVersion
       };
     } else if (s.completed >= previous.round) {
-      roundEvent = { type: 'game_over', at: capturedAt, evidence: captureScore(image) };
+      roundEvent = {
+        type: 'game_over', at: capturedAt, evidence: captureScore(image),
+        distanceM: s.scoreRepeat >= 2 ? s.scoreReading?.distanceM : null,
+        distanceStatus: s.scoreRepeat >= 2 ? 'auto_verified' : 'unverified',
+        metrics: s.metrics?.summary()
+      };
     }
     if (result.status) status = result.status;
     render();
