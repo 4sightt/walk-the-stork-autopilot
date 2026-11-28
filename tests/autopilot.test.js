@@ -320,13 +320,13 @@ function contentHarness(options = {}) {
       controls.get('exportTrace').click();
       return exportBlob?.text();
     },
-    async see(next, advance = 100, track = true, input, captureSource, observationOffset) {
+    async see(next, advance = 100, track = true, input, captureSource, observationOffset, sceneCheck) {
       screen = next;
       hasHead = track;
       now += advance;
       const { geometry } = await message('STORK_LAYOUT');
       return message('STORK_FRAME', { geometry, capturedAt: now - 12, captureDoneAt: now - 3,
-        frame: 'AA==', input, captureSource,
+        frame: 'AA==', input, captureSource, sceneCheck,
         observedAt: observationOffset == null ? undefined : now - 12 + observationOffset });
     }
   };
@@ -471,7 +471,7 @@ test('fast feedback requests a stream only during the walk and uses the damped c
   assert.equal(brake.unshapedHoldMs, 47);
   assert.equal(brake.holdMs, 35);
   await game.see('over');
-  assert.equal((await game.layout()).stream.confirmOver, true);
+  assert.equal((await game.layout()).stream.sceneCheck, 'game-over');
   assert.equal((await game.see('over')).command, 'retry');
   assert.equal((await game.layout()).stream, undefined);
   game.finish('사용자 정지');
@@ -559,6 +559,68 @@ test('early recovery requires a recent, continuous walking pose in recovery mode
     assert.equal(next.verifiedRecovery, undefined, name);
     assert.equal(next.action, undefined, name);
   }
+});
+
+test('a stream-unknown end screen triggers screenshot confirmation and continuous restart', async () => {
+  const game = contentHarness({ mode: 'recover', bodyAvailable: true });
+  game.press('continuous');
+  await game.see('walking');
+  await game.see('walking');
+  const unknown = await game.see('unknown', 80, false, undefined, 'stream');
+  assert.equal(unknown.action, undefined);
+  assert.equal(unknown.command, undefined);
+  assert.equal((await game.layout()).stream.sceneCheck, 'unknown');
+
+  const first = await game.see('over', 100, false, undefined, 'screenshot', 20, 'unknown');
+  assert.equal(first.command, undefined);
+  assert.equal(await game.authorize('retry'), null);
+  assert.equal((await game.layout()).stream.sceneCheck, 'game-over');
+  const confirmed = await game.see('over', 100, false, undefined, 'screenshot', 20, 'game-over');
+  assert.equal(confirmed.command, 'retry');
+  assert.ok(await game.authorize('retry'));
+  assert.equal(game.count(), '완료한 판 1');
+  assert.equal((await game.layout()).stream, undefined);
+
+  await game.see('ready');
+  assert.equal((await game.see('ready', 800)).command, 'space');
+  assert.ok(await game.authorize('space'));
+  await game.see('walking');
+  assert.equal((await game.layout()).stream.sceneCheck, undefined);
+  game.finish('사용자 정지');
+  const { analyzeCsv } = require('../scripts/analyze-balance.js');
+  const [round] = analyzeCsv(await game.export());
+  assert.equal(round.sceneChecks.unknown, 1);
+  assert.equal(round.sceneChecks['game-over'], 1);
+});
+
+test('extended head loss checks screenshots until a verified head is back', async () => {
+  const game = contentHarness({ mode: 'recover', bodyAvailable: true });
+  game.press('continuous');
+  await game.see('walking');
+  await game.see('walking');
+  assert.equal((await game.see('walking', 120, false)).action, undefined);
+  assert.equal((await game.layout()).stream.sceneCheck, undefined);
+  await game.see('walking', 140, false);
+  assert.equal((await game.layout()).stream.sceneCheck, 'head-lost');
+  assert.equal((await game.see('walking', 100, false, undefined, 'screenshot')).action, undefined);
+  assert.equal((await game.layout()).stream.sceneCheck, 'head-lost');
+  const tracked = await game.see('walking', 100, true, undefined, 'screenshot');
+  assert.equal(tracked.action, undefined);
+  assert.equal((await game.layout()).stream.sceneCheck, undefined);
+  assert.equal((await game.see('walking', 80, true, undefined, 'stream')).controllerVersion, 'v0.9.1');
+});
+
+test('unresolved screenshot checks still stop without input', async () => {
+  const game = contentHarness({ mode: 'recover', bodyAvailable: true });
+  game.press('continuous');
+  await game.see('walking');
+  await game.see('unknown', 80, false);
+  assert.equal((await game.layout()).stream.sceneCheck, 'unknown');
+  assert.equal((await game.see('unknown', 3000, false, undefined, 'screenshot')).stop, undefined);
+  const stopped = await game.see('unknown', 1200, false, undefined, 'screenshot');
+  assert.equal(stopped.stop, true);
+  assert.equal(stopped.command, undefined);
+  assert.equal(stopped.action, undefined);
 });
 
 test('one start sends Space once per confirmed prompt and retries confirmed game over', async () => {

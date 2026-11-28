@@ -11,7 +11,7 @@
     'meanSignedResponse', 'observedDeltaV',
     'pulseId', 'pulseDecisionT', 'pulseAction', 'keyDownSentAt', 'keyDownAckAt',
     'keyUpSentAt', 'keyUpAckAt', 'keyDownEventAt', 'keyUpEventAt', 'unshapedHoldMs', 'captureSource',
-    'observedAt', 'supersededScreenshot', 'verifiedRecovery'
+    'observedAt', 'supersededScreenshot', 'verifiedRecovery', 'sceneCheck'
   ];
 
   function encode(value) {

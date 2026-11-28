@@ -279,6 +279,9 @@ function analyzeRun(id, rows) {
     reversalBrakes: decisions.filter(row => row.decisionReason === 'reversal-brake').length,
     dampedPulses: decisions.filter(row => number(row, 'unshapedHoldMs') !== null).length,
     captureSources,
+    sceneChecks: Object.fromEntries(['unknown', 'head-lost', 'game-over'].map(reason => [
+      reason, rows.filter(row => row.sceneCheck === reason).length
+    ])),
     supersededScreenshots: decisions.filter(row => row.supersededScreenshot === 'true').length,
     verifiedRecoveries: decisions.filter(row => row.verifiedRecovery === 'true').length,
     recoveryPulses: decisions.filter(row => row.verifiedRecovery === 'true' &&

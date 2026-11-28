@@ -59,6 +59,7 @@
   };
   const alignsCapture = mode => mode === 'synced' || mode === 'recover';
   const usesStream = mode => mode === 'fast' || alignsCapture(mode);
+  const headCheckDelayMs = 250;
   const createPoseController = mode => policy.create({
     earlyBrake: mode === 'distance',
     centerDamping: mode === 'damped' || usesStream(mode)
@@ -240,6 +241,7 @@
       captureDoneAt: message.captureDoneAt, decisionAt, frameIntervalMs,
       captureSource: message.captureSource,
       observedAt: message.observedAt, supersededScreenshot: message.supersededScreenshot,
+      sceneCheck: message.sceneCheck,
       verifiedRecovery: decision.verifiedRecovery,
       ...pulse,
       ...(decision.controllerVersion ? diagnostics.decisionFields(decision) : {})
@@ -323,6 +325,12 @@
     const distance = (first, next) => Math.hypot(first.x - next.x, first.y - next.y);
     return gap > 0 && gap <= 220 && anchor.t >= layoutChange &&
       distance(anchor.head, s.head) <= 0.075 && distance(anchor.body, s.pose.body) <= 0.075;
+  }
+
+  function sceneCheck(s, now) {
+    if (s.scene === 'over') return 'game-over';
+    if (s.scene === 'unknown') return 'unknown';
+    if (!s.head && now - s.lastHeadAt >= headCheckDelayMs) return 'head-lost';
   }
 
   function observe(s, screen, image, now, capturedAt, lastInput) {
@@ -512,7 +520,7 @@
         const { geometry, player } = layout();
         const stream = usesStream(s.controlMode) && s.walking
           ? { scrollX: window.scrollX, scrollY: window.scrollY, changedAt: layoutChange,
-            confirmOver: s.scene === 'over', alignTimes: alignsCapture(s.controlMode) }
+            sceneCheck: sceneCheck(s, Date.now()), alignTimes: alignsCapture(s.controlMode) }
           : undefined;
         sendResponse({ geometry, player: !!player, stream });
       }

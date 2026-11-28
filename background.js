@@ -197,9 +197,9 @@ async function raceFallback(s, layout) {
 
 async function captureFrame(s, layout) {
   const visible = !!layout?.geometry && !layout.player;
-  // Confirm a possible game over with a second screenshot. A stream frame
-  // of different quality can be unclassified and reset the consecutive count.
-  await setScreencast(s, visible && !!layout.stream && !layout.stream.confirmOver);
+  const sceneCheck = layout?.stream?.sceneCheck;
+  // Scene verification must see a full screenshot even if a fresh stream frame arrives.
+  await setScreencast(s, visible && !!layout.stream && !sceneCheck);
   if (s.cast) {
     const fresh = await waitForStreamFrame(s, layout);
     if (fresh) return fresh;
@@ -217,8 +217,9 @@ async function captureFrame(s, layout) {
     }
   }
   if (layout.stream?.alignTimes && s.cast) return raceFallback(s, layout);
-  const frame = await screenshot(s);
-  return layout.stream?.alignTimes ? alignScreenshot(frame) : frame;
+  let frame = await screenshot(s);
+  if (layout.stream?.alignTimes) frame = alignScreenshot(frame);
+  return sceneCheck ? { ...frame, sceneCheck } : frame;
 }
 
 function close(s, reason) {

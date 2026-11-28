@@ -55,6 +55,8 @@ The CSV marks interventions as `reversal-brake`. Use the actual distance on the 
 
 **장거리 · 추적 복귀 (시험)** adds early recovery to capture alignment. After one missed head observation, it can resume as soon as the head and torso both match the last verified walking pose within 220 ms. The first correction uses the current pose and can request at most 32 ms of input. The next valid observation can estimate velocity again from the new pair. Other losses use the ordinary tracking wait.
 
+During a walk, the streaming modes switch to regular screenshots after an unclassified screen or 250 ms without a verified head. They resume streaming after the walking screen and head are recognized. Continuous mode still requires two consecutive game-over observations before clicking **TRY AGAIN**. An unresolved screen or lost track can still trigger a safety stop.
+
 ## Diagnose balance failures
 
 Open **진단** to see the head, torso, measured angle, reference angle and active signal. After stopping, select **진단 CSV 내보내기** to download up to 2,400 recent frame and round-event rows. The buffer lives in page memory, so export before starting another session or reloading.
@@ -65,6 +67,7 @@ Run `node scripts/analyze-balance.js path/to/diagnostics.csv` to summarize each 
 - For a screenshot, `t` is the acquisition request time. For a streamed frame, `t` is the frame swap time. `captureDoneAt` records when the frame reaches the extension. The analyzer groups these timings by `captureSource` and reports the decision interval separately. Chrome command send and acknowledgement times are separate from matching trusted key events on the canvas. A blank event time means no unique match. Canvas events establish browser delivery.
 - `observedAt` records the midpoint estimate used for a fallback screenshot in capture alignment mode. `supersededScreenshot` marks decisions that used a newer stream frame that arrived while the screenshot was in flight. The JSON report includes the time from the first game-over detection to confirmation.
 - `verifiedRecovery` marks the first position-only decision after a verified recovery. The JSON report counts those decisions and how many requested a nonzero pulse.
+- `sceneCheck` marks a forced screenshot for an unclassified screen (`unknown`), extended tracking loss (`head-lost`), or a possible end screen (`game-over`). The JSON report counts each reason per round.
 - The script screens for a 0.45 rad torso deviation or an 0.08 normalized head deviation, and uses outward speed thresholds of 0.40 rad/s and 0.10 normalized widths/s respectively. It reports opposite swings within 500 ms and skips derivatives across tracking gaps. These thresholds flag observations for review. Timing and motion alone cannot attribute a fall to a pulse.
 - Earlier exports still work. Missing input clocks, suppression reasons, and round-end events limit what can be inferred from those files.
 

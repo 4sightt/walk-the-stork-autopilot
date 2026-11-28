@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.4.1",
-  "description": "WAFlash stork autopilot with verified tracking recovery for long-distance walking.",
+  "version": "0.4.2",
+  "description": "WAFlash stork autopilot with tracking and screen recovery for continuous walking.",
   "permissions": [
     "debugger"
   ],

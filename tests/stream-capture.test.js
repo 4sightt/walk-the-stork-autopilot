@@ -153,24 +153,31 @@ test('a stream can win before the screenshot reply, with no overlapping screensh
   assert.equal(frame.frame, 'wins-while-pending');
   assert.ok(h.session.pendingScreenshot);
 
-  const confirming = h.captureFrame(h.session, { ...aligned, stream: { ...aligned.stream, confirmOver: true } });
+  const confirming = h.captureFrame(h.session, {
+    ...aligned, stream: { ...aligned.stream, sceneCheck: 'unknown' }
+  });
   await new Promise(resolve => setImmediate(resolve));
   const shots = () => h.commands.filter(([method]) => method === 'Page.captureScreenshot').length;
   assert.equal(shots(), 1);
   h.completeScreenshot();
-  assert.equal((await confirming).captureSource, 'screenshot');
+  const screenshot = await confirming;
+  assert.equal(screenshot.captureSource, 'screenshot');
+  assert.equal(screenshot.sceneCheck, 'unknown');
   assert.equal(shots(), 2);
 });
 
-test('game-over confirmation bypasses the stream immediately', async () => {
-  const h = harness();
-  h.session.cast = {};
-  h.frame(1095);
-  h.commands.length = 0;
-  const frame = await h.captureFrame(h.session, { ...layout, stream: { ...layout.stream, confirmOver: true } });
-  assert.deepEqual(h.commands.map(([method]) => method), ['Page.stopScreencast', 'Page.captureScreenshot']);
-  assert.equal(frame.capturedAt, 1100);
-  assert.equal(frame.captureSource, 'screenshot');
+test('scene verification bypasses a fresh stream immediately', async () => {
+  for (const sceneCheck of ['game-over', 'unknown', 'head-lost']) {
+    const h = harness();
+    h.session.cast = {};
+    h.frame(1095);
+    h.commands.length = 0;
+    const frame = await h.captureFrame(h.session, { ...layout, stream: { ...layout.stream, sceneCheck } });
+    assert.deepEqual(h.commands.map(([method]) => method), ['Page.stopScreencast', 'Page.captureScreenshot']);
+    assert.equal(frame.capturedAt, 1100);
+    assert.equal(frame.captureSource, 'screenshot');
+    assert.equal(frame.sceneCheck, sceneCheck);
+  }
 });
 
 test('session close waits for the held key to release, stops capture, then detaches', async () => {
