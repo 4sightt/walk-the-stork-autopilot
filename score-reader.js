@@ -32,9 +32,19 @@
     }
     return values;
   }
-  const reference = Object.entries(glyphs).map(([digit, rows]) => ({
-    digit, bits: rows.join('').split('').map(Number)
-  }));
+  const reference = Object.entries(glyphs).map(([digit, rows]) => {
+    // Connected components are cropped to their visible ink, so '1' must
+    // not retain the empty side columns from its nominal 5x7 bitmap.
+    const occupied = [];
+    for (let y = 0; y < rows.length; y++) for (let x = 0; x < 5; x++)
+      if (rows[y][x] === '1') occupied.push(x);
+    const left = Math.min(...occupied), right = Math.max(...occupied) + 1;
+    const bits = positions.map(([x, y]) => {
+      const gx = Math.min(right - 1, left + Math.floor((x + .5) * (right - left) / 5));
+      return Number(rows[y][gx]);
+    });
+    return { digit, bits };
+  });
 
   function components(pixels) {
     const dark = new Uint8Array(W * H);
@@ -88,6 +98,10 @@
     for (let i = 0; i < ordered.length; i++) {
       const first = ordered[i];
       if (first.height < 26) continue;
+      // Never silently drop an earlier score digit and report a shorter score.
+      if (ordered.some(c => c.x1 <= first.x0 && first.x0 - c.x1 <= 22 &&
+          Math.abs(c.height - first.height) <= first.height * .23 &&
+          Math.abs(c.y1 - first.y1) <= first.height * .23)) continue;
       let items = [first];
       for (let j = i + 1; j < ordered.length && items.length < 5; j++) {
         const c = ordered[j], previous = items[items.length - 1];
