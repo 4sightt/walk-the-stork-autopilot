@@ -79,13 +79,21 @@
   function createPoseTracker() {
     let previous=null, angleSamples=[], reference=null, lastAt=null;
     let misses=0, accepted=0;
+    // A reference is established once per game. A temporary loss of the
+    // torso must never redefine the control target mid-run: diagnostic runs
+    // showed the reference jumping after reacquisition.
+    function invalidateTracking(){
+      previous=null;
+      lastAt=null;
+      if(reference===null)angleSamples=[];
+    }
     function reset(){
       previous=null;angleSamples=[];reference=null;lastAt=null;
       misses=0;accepted=0;
     }
     function missing(){
       misses++;
-      if(misses>=3)reset();
+      if(misses===3)invalidateTracking();
     }
     function observe(image,head,capturedAt) {
       if(!Number.isFinite(capturedAt)||!Number.isFinite(head?.x)){
@@ -104,7 +112,9 @@
         missing();return null;
       }
       if(lastAt!==null && (capturedAt<=lastAt || capturedAt-lastAt>450)){
-        reset();
+        // A time discontinuity invalidates velocity/temporal tracking, not
+        // the calibrated neutral pose. The controller receives a gap flag.
+        invalidateTracking();
       }
       lastAt=capturedAt;
       previous=body;
