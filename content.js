@@ -9,7 +9,6 @@
   const diagnostics = globalThis.__storkAutopilotDiagnostics;
   const runLog = globalThis.__storkAutopilotRunLog;
   const frameEvidence = globalThis.__storkAutopilotFrameEvidence;
-  const scoreReader = globalThis.__storkAutopilotScoreReader;
   const roundMetrics = globalThis.__storkAutopilotRunMetrics;
   const canvas = document.createElement('canvas');
   canvas.width = vision.width;
@@ -300,13 +299,12 @@
     const requestedRounds = Number($('maxRounds').value);
     const recordingOptions = {
       save: $('autoSave').checked !== false,
-      saveImages: $('saveImages').checked === true,
       targetRounds: continuous && Number.isInteger(requestedRounds)
         ? Math.max(1, Math.min(100, requestedRounds)) : continuous ? 10 : 1
     };
     const s = {
       id: crypto.randomUUID(), active: true, cancelled: false, continuous, controlMode, recordingOptions,
-      scoreReading: null, scoreRepeat: 0, metrics: null, scene: 'unknown',
+      metrics: null, scene: 'unknown',
       sceneCount: 0, sceneSince: 0, completed: 0, tracked: 0, head: null, geometry: null, input: null,
       controller: policy.create(), poseController: createPoseController(controlMode),
       poseTracker: poseVision?.createPoseTracker(), pose: null, poseMissing: 0,
@@ -784,9 +782,7 @@
         s.walking = true;
         s.tracked = 0;
         s.metrics = roundMetrics?.create();
-        s.scoreReading = null;
-        s.scoreRepeat = 0;
-        s.lastHeadAt = now;
+             s.lastHeadAt = now;
         s.controller = policy.create();
         s.poseController = createPoseController(s.controlMode);
         s.poseTracker?.reset();
