@@ -2,24 +2,48 @@
 
 A Chrome extension for the **[Walk the Stork game on WAFlash](https://waflash.org/2825)**. It reads the game canvas from screenshots and uses the arrow keys to balance the stork. It can start the game, retry after game over, and continue until stopped.
 
-## Install
+## Install / update
 
-1. Download this repository using **Code → Download ZIP** and extract it.
-2. Open `chrome://extensions` in desktop Google Chrome.
-3. Enable **Developer mode**.
-4. Select **Load unpacked** and choose the extracted folder containing `manifest.json`.
-5. Open [the game](https://waflash.org/2825) and reload the page.
+This is a Chrome extension, not a separate CMD-based controller. The normal Chrome
+installation uses its previously registered folder and extension ID.
 
-To update an unpacked installation, keep its registered folder, click **Reload** on its card in `chrome://extensions` after updating the files, then reload the game tab. Version **0.4.8** uses `crossing-stream-wait` by default. Opening the game in ordinary Chrome is sufficient after installation.
+- For a new installation, download this repository and use
+  `chrome://extensions` → **Developer mode** → **Load unpacked**.
+- To update an existing unpacked installation, first back up the installed
+  folder and any unsaved local records. Switch the repository worktree to the
+  verified release branch, click the existing extension's **Reload** button in
+  `chrome://extensions`, and reload the game tab.
+- The current development build is **v0.4.9**. It has **not** been installed in
+  the user's ordinary Chrome or merged into `main`.
 
-## Use
+## Everyday use (v0.4.9)
 
-1. Open [Walk the Stork on WAFlash](https://waflash.org/2825) and wait for the extension panel.
-2. Click **한 판 자동 시작** for a single attempt, or **연속 자동 주행** to keep restarting after each confirmed end screen.
-3. The extension handles the WAFlash play button and the game's Space prompts as they appear. After **TRY AGAIN**, it waits for the ready screen before starting the next walk.
-4. Click **정지** at any time. **판 기록 · 거리 입력** shows the final screen and the highest verified distance in this Chrome profile. Experimental modes and optional diagnostics are under **고급 설정 · 진단**. A newly loaded game tab starts in **스트림 대기** with the diagnostic checkboxes off.
+1. Open [Walk the Stork](https://waflash.org/2825) in the normal Chrome browser.
+2. The visible policy is fixed to **스트림 대기 · 머리 재검증**. Choose
+   **한 판** or set **연속 주행 판수** (1–100, default 10) and click **연속 주행**.
+3. Each confirmed game-over automatically records **elapsed seconds** (from
+   first observed walking frame to the confirmed game-over frame), end reason,
+   controller statistics, head-rejection counts and bounded focus events,
+   when **기록 자동 저장** is checked.
+4. After the batch stops, click **전체 기록 저장**. A single CSV file contains
+   the prior retained rounds and this batch, each identified by run ID.
+5. Confirm that the CSV is actually present and readable in your download
+   folder. Click the **same button** again and approve the prompt to clear
+   only the matching archived records. **Downloading alone never deletes data**.
+   Interrupted or newly added rounds cannot be silently discarded or confused
+   with the archived snapshot.
+6. The extension keeps the current records locally until you explicitly clear
+   them. Turn off automatic recording only if you do not want that session's
+   results stored. Old history remains in place when the checkbox is off.
 
-Keep the game tab active and the canvas in view. If the panel reports that the game area is partly outside the viewport, scroll to it or zoom out. Switching tabs stops the session. An ambiguous screen or lost track suspends input, and the extension stops if it cannot confirm a valid transition.
+Distance score OCR and result-screen crops are disabled; **elapsed seconds,
+not estimated metres, are the experiment-performance metric**. No numerical
+distance prediction is recorded. Historic verified-distance columns from older
+builds are retained for backwards-compatible exports only.
+
+The game screenshot fallback used for **visual balancing** and the two-frame
+game-over confirmation are still necessary and remain unchanged. Tab changes,
+scene uncertainty and loss of tracking retain the existing safe-stop behavior.
 
 ## Balance policy
 
@@ -65,42 +89,24 @@ In continuous streaming modes, a foreground game can regain keyboard focus once 
 
 **스트림 대기 (기본)** gives an aligned stream up to 35 ms to supply a fresh frame before requesting a fallback screenshot, compared with 12 ms in **급반전 제동 · 긴 펄스 보정 (시험)**. Immediate scene checks still use screenshots.
 
-## Automatic run batches and records (v0.4.8)
+## Time-based experiment data and storage
 
-The normal Chrome panel now includes **판별 결과 자동 저장** (on by default),
-**연속 주행 판수** (1–100, default 10), and an optional **종료 화면도 저장** switch.
-A continuous session stops after exactly the selected number of **confirmed game overs**;
-tab/focus/scene failures retain the existing safety stop. The single-run button still stops after one.
+One exported CSV includes per-round elapsed time, outcome type, policy ID,
+extension version, timing percentiles, pulse overshoots, body/head detection
+losses, rejection-stage counts, reversal suppression, velocity jumps, up to
+80 most recent decisions and up to eight focus events. These bounded
+diagnostics are collected automatically for saved rounds; no separate export
+button or image archive is required. Raw video or full-frame screenshots are
+not continuously stored. The file remains compatible with earlier records.
 
-For each saved round, the extension keeps compact control statistics (tracking losses,
-reacquisitions, the representative first-rejection stage for each missed head,
-reversal suppression, timing percentiles, pulse overshoots, and a bounded
-12-decision tail) in `chrome.storage.local`. It also retains counts of window
-blur/focus, hidden-document changes, Chrome tab/window changes, and unexpected
-debugger detach, plus a bounded eight-event focus timeline for each round.
-These summaries are recorded automatically when **판별 결과 자동 저장** is enabled;
-the optional detailed frame CSV and focus JSON exports remain troubleshooting tools.
-No extra screen captures or continuous high-frequency focus polling are required. Full frame streams and videos are never
-automatically archived. Up to 2,000 records and up to 4 MiB of score crops are permitted;
-if the crop quota is reached, the summary is retained but the crop is omitted. No existing
-record is silently deleted. Export the complete history with **판 기록 CSV 내보내기**.
+The local store remains capped at 2,000 records. It does not rotate old
+rounds automatically. To recover space, export and then explicitly confirm
+clearing the saved snapshot. If the file is lost before confirmation,
+the internal records are still available.
 
-On a confirmed game-over screen, a conservative local pixel recognizer attempts to read
-the distance twice from separate frames. Only an identical, unambiguous reading is
-marked `auto_verified`. If unreadable, it stores an **unverified** result and, subject
-to the crop budget, the score image so the operator can correct it manually.
-Existing `manual_verified` scores are preserved. Pixel score recognition has synthetic
-regression coverage but **must be calibrated against real WAFlash result images** before
-relying on its success rate; it intentionally prefers an unknown score to a fabricated one.
-The original v0.9.1 balance equations, capture scheduling and safety gates are unchanged.
-Automatic saving can be disabled for disposable runs, leaving older records untouched.
-Settings survive Chrome page reloads. The saved score is local only.
-
-## Record distances
-
-Each observed walk has its own record. Confirmed game overs are saved before an automatic retry. Use **판 기록 · 거리 입력** after a session to select a round. For a confirmed game over, check the saved crop of the result screen and enter the displayed metres. When the evidence is unclear, leave the value blank. For an early stop, enter a partial distance only if you saw it on that attempt's game screen.
-
-**판 기록 CSV 내보내기** exports the local history with the extension and controller versions, mode, start and end times, outcome, and distance verification status. The cumulative best uses manually verified game-over scores. A browser interruption without an observed end stays marked as interrupted with a blank end time. The `runId` links a result to its rows in the separate frame CSV.
+Development-only old modes and verbose diagnostics are retained in source for
+regression tests; they are no longer exposed by the normal panel. This release
+does not change the control equations, key pulses or fallback capture logic.
 
 ## Diagnose balance failures
 
