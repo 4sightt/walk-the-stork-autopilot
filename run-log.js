@@ -8,7 +8,9 @@
     'scoreScreen', 'bestDistanceM', 'scoreReadStatus', 'frames', 'headMisses',
     'headReacquires', 'bodyMisses', 'reversalsBlocked', 'velocityJumps', 'headRechecks',
     'pulseCount', 'measuredPulses', 'overshoot10ms', 'maxGapMs', 'decisionGapP90Ms',
-    'pulseAbsErrorP90Ms', 'tailJson'
+    'pulseAbsErrorP90Ms', 'tailJson', 'headRejectStagesJson',
+    'focusBlurs', 'focusGains', 'visibilityHidden', 'tabSwitches',
+    'windowSwitches', 'debuggerLost', 'focusEventsJson'
   ];
 
   function parseDistance(value) {
@@ -93,7 +95,11 @@
     return '\ufeff' + [columns.join(','), ...records.map(record => {
       bestDistanceM = withVerifiedDistance(bestDistanceM, record);
       const row = { ...record, ...(record.metrics || {}), bestDistanceM,
-        tailJson: Array.isArray(record.metrics?.tail) ? JSON.stringify(record.metrics.tail) : '' };
+        tailJson: Array.isArray(record.metrics?.tail) ? JSON.stringify(record.metrics.tail) : '',
+        headRejectStagesJson: record.metrics?.headRejectStages
+          ? JSON.stringify(record.metrics.headRejectStages) : '',
+        focusEventsJson: Array.isArray(record.metrics?.focusEvents)
+          ? JSON.stringify(record.metrics.focusEvents) : '' };
       for (const key of ['startedAt', 'endedAt']) {
         if (row[key] != null) row[key] = new Date(row[key]).toISOString();
       }
