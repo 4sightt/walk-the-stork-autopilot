@@ -39,7 +39,7 @@
       urgent: decision.urgent,
       deadzone: decision.deadzone,
       requestedAction: decision.requestedAction,
-      decisionReason: decision.reversalBrake ? 'reversal-brake'
+      decisionReason: decision.crossingBrake ? 'crossing-brake' : decision.reversalBrake ? 'reversal-brake'
         : decision.cooldown ? 'cooldown' : decision.coast ? 'coast'
         : decision.action ? 'correction' : 'deadzone',
       estimatedAcceleration: decision.estimatedAcceleration,

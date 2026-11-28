@@ -298,6 +298,7 @@ function analyzeRun(id, rows) {
       ? overDecisionSpan ?? span(number(end, 't'), number(firstOver, 't')) : null,
     requested: directions(decisions, 'action'),
     reversalBrakes: decisions.filter(row => row.decisionReason === 'reversal-brake').length,
+    crossingBrakes: decisions.filter(row => row.decisionReason === 'crossing-brake').length,
     dampedPulses: decisions.filter(row => number(row, 'unshapedHoldMs') !== null).length,
     captureSources,
     sceneChecks: Object.fromEntries(['unknown', 'head-lost', 'game-over'].map(reason => [

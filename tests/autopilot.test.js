@@ -580,6 +580,74 @@ test('pulse timing mode uses deadlines only for short directional corrections', 
   assert.equal(large.timedPulse, undefined);
 });
 
+async function beginCrossing(mode, direction) {
+  const game = contentHarness({ mode, headX: 0.54 - 0.026 * direction, bodyAvailable: true });
+  game.setPoseX(0.54 - 0.054 * direction);
+  game.press('continuous');
+  await game.see('walking');
+  const initial = await game.see('walking', 80);
+  assert.equal(initial.action, direction);
+  return game;
+}
+
+test('a verified pose crossing permits one short timed brake against the jump in either direction', async () => {
+  for (const direction of [-1, 1]) {
+    const game = await beginCrossing('crossing', direction);
+    game.setHeadX(0.54 + 0.054 * direction);
+    game.setBodyX(0.49 + 0.015 * direction);
+    game.setPoseX(0.54 + 0.030 * direction);
+    const brake = await game.see('walking', 90);
+    assert.equal(brake.velocityFallback, 'jump');
+    assert.equal(brake.action, -direction);
+    assert.equal(brake.crossingBrake, true);
+    assert.equal(brake.holdMs, 24);
+    assert.equal(brake.timedPulse, true);
+    assert.equal(brake.unshapedHoldMs, undefined);
+
+    const next = await game.see('walking', 90);
+    assert.equal(next.crossingBrake, undefined);
+    game.finish('사용자 정지');
+    const { analyzeCsv } = require('../scripts/analyze-balance.js');
+    const [round] = analyzeCsv(await game.export());
+    assert.equal(round.crossingBrakes, 1);
+  }
+});
+
+test('unverified crossings and the comparison mode keep the ordinary cooldown', async () => {
+  const cases = [
+    { name: 'unmoved head', headX: 0.532 },
+    { name: 'opposite head direction', headX: 0.44 },
+    { name: 'moving torso', bodyX: 0.52 },
+    { name: 'changed reference', reference: 0.7 },
+    { name: 'older observation', advance: 121 },
+    { name: 'viewport change', before: game => game.scroll() },
+    { name: 'comparison mode', mode: 'timed' }
+  ];
+  for (const { name, mode = 'crossing', headX = 0.594, bodyX = 0.505,
+    reference = 0.6, advance = 90, before } of cases) {
+    const game = await beginCrossing(mode, 1);
+    before?.(game);
+    game.setHeadX(headX);
+    game.setBodyX(bodyX);
+    game.setPoseReference(reference);
+    game.setPoseX(0.570);
+    const jump = await game.see('walking', advance);
+    assert.equal(jump.velocityFallback, 'jump', name);
+    assert.equal(jump.crossingBrake, undefined, name);
+    assert.equal(jump.action, 0, name);
+    assert.equal(jump.cooldown, true, name);
+  }
+
+  const gap = await beginCrossing('crossing', 1);
+  await gap.see('walking', 70, false);
+  gap.setHeadX(0.594);
+  gap.setBodyX(0.505);
+  gap.setPoseX(0.570);
+  const reacquired = await gap.see('walking', 70);
+  assert.equal(reacquired.crossingBrake, undefined);
+  assert.equal(reacquired.action, undefined);
+});
+
 test('a stream-unknown end screen triggers screenshot confirmation and continuous restart', async () => {
   const game = contentHarness({ mode: 'recover', bodyAvailable: true });
   game.press('continuous');

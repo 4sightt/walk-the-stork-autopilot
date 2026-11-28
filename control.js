@@ -37,7 +37,7 @@
       signedResponse:0,responseN:0,responseAligned:0,observedInputs:0,
       avgIntervalMs:165,velocity:0,neutralCount:0,flipsAvoided:0,coasts:0,
       lastDecision:null};
-    function step({t,x,y=NaN,stageLeft=0,stageWidth,velocity=0,settings={},lastInput=null,quality=NaN,observationGap=false}) {
+    function step({t,x,y=NaN,stageLeft=0,stageWidth,velocity=0,settings={},lastInput=null,quality=NaN,observationGap=false,crossingDirection=0}) {
       if(!Number.isFinite(t)||!Number.isFinite(x)||!Number.isFinite(stageLeft)||!Number.isFinite(stageWidth)||!(stageWidth>0)||!Number.isFinite((x-stageLeft)/stageWidth)) throw new Error('invalid observation');
       const gain=clamp(normal(settings.gain,11),1,30);
       const damping=clamp(normal(settings.damping,1.1),0,5);
@@ -92,6 +92,7 @@
       const physical= inverse ? -logical : logical;
       let action=physical;
       let reversalBrake=false;
+      let crossingBrake=false;
       if(action && state.lastNonzero && action!==state.lastNonzero &&
         t-state.lastNonzeroAt<320 && !urgent){
         // In the distance strategy, let a short pulse brake measured motion
@@ -101,7 +102,9 @@
           estimate.velocityMethod==='adjacent-position' && estimate.velocityDtMs<=180 &&
           Math.abs(speed)>=.18 && logical===-sign(speed) &&
           projected*sign(speed)>=brakeLimit;
-        if(!reversalBrake){action=0;cooldown=true;state.flipsAvoided++;}
+        // Geometry can corroborate a crossing even when a large jump makes its speed unreliable.
+        crossingBrake=estimate.velocityFallback==='jump' && crossingDirection!==0 && logical===-crossingDirection;
+        if(!reversalBrake&&!crossingBrake){action=0;cooldown=true;state.flipsAvoided++;}
       }
       if(action===0)state.neutralCount++;
       else {state.lastNonzero=action;state.lastNonzeroAt=t;}
@@ -111,7 +114,7 @@
       const unshapedHoldMs=reversalBrake
         ? Math.min(normalHoldMs,Math.round(clamp(Math.abs(speed)/.008,20,32)))
         : normalHoldMs;
-      let holdMs=unshapedHoldMs;
+      let holdMs=crossingBrake ? Math.min(normalHoldMs,24) : unshapedHoldMs;
       if(settings.centerDamping && action && logical===-sign(speed) &&
         estimate.velocityMethod==='adjacent-position' && estimate.velocityDtMs<=180 &&
         Math.abs(err)<=.045 && Math.abs(speed)>=.18){
@@ -125,7 +128,8 @@
       const result={controllerVersion:'v0.9.1',...estimate,action,holdMs,err,speed,forecast:projected,
         projected,deadzone,stopping,urgent,requestedAction,latencyMs:Math.round(latencyS*1000),
         estimatedAcceleration:+measuredA.toFixed(3),coast,cooldown,reversalBrake,
-        unshapedHoldMs:holdMs<unshapedHoldMs ? unshapedHoldMs : undefined,
+        crossingBrake:crossingBrake || undefined,
+        unshapedHoldMs:!crossingBrake && holdMs<unshapedHoldMs ? unshapedHoldMs : undefined,
         observedDeltaV:deltaV,responseAlignment:aligned,responseSamples:state.responseN,
         meanSignedResponse:state.responseN?+state.signedResponse.toFixed(4):null,
         observedInputAction:inputAction,observedInputMs:inputMs,
@@ -169,7 +173,7 @@
     let last=null;
     let velocity=0;
     let observationGap=false;
-    function step(head,capturedAt,lastInput=null) {
+    function step(head,capturedAt,lastInput=null,crossingDirection=0) {
       if(!head || !Number.isFinite(head.x) || !Number.isFinite(capturedAt) ||
          head.x<0 || head.x>1) throw new Error('Invalid head observation');
       const dt=last ? clamp((capturedAt-last.time)/1000,.03,.4) : .1;
@@ -183,7 +187,7 @@
       // threshold; it is not a measured confidence value.
       const result=core.step({
         t:capturedAt,x:head.x,y:head.y,stageLeft:0,stageWidth:1,
-        velocity,quality:3,observationGap,lastInput:observationGap ? null : lastInput,settings:preset
+        velocity,quality:3,observationGap,crossingDirection,lastInput:observationGap ? null : lastInput,settings:preset
       });
       observationGap=false;
       return result;

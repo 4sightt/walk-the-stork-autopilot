@@ -59,6 +59,8 @@ During a walk, the streaming modes switch to regular screenshots after an unclas
 
 **장거리 · 펄스 보정 (시험)** adds a release deadline to the tracking-recovery mode. For arrow pulses of up to 35 ms, it anchors the target to the key-down dispatch and sets an early timer, then waits for the remaining time. This targets excess hold time from command acknowledgement and timer delays. Use the paired browser key events and the game's result screen to compare it with **장거리 · 추적 복귀 (시험)**.
 
+**장거리 · 급반전 제동 (시험)** adds an exception to reversal cooldown. When consecutive verified poses cross neutral in 65–120 ms, the torso must stay close to its prior position and the head must move sideways in the same direction as the crossing. If a velocity jump would otherwise suppress a correction against that motion, this mode requests up to 24 ms of braking. The CSV marks it as `crossing-brake` and the JSON report counts it per round.
+
 ## Diagnose balance failures
 
 Open **진단** to see the head, torso, measured angle, reference angle and active signal. After stopping, select **진단 CSV 내보내기** to download up to 2,400 recent frame and round-event rows. The buffer lives in page memory, so export before starting another session or reloading.

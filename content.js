@@ -40,7 +40,8 @@
     '<option value="fast">장거리 · 실시간 관측 (시험)</option>',
     '<option value="synced">장거리 · 관측 보정 (시험)</option>',
     '<option value="recover">장거리 · 추적 복귀 (시험)</option>',
-    '<option value="timed">장거리 · 펄스 보정 (시험)</option></select></div>',
+    '<option value="timed">장거리 · 펄스 보정 (시험)</option>',
+    '<option value="crossing">장거리 · 급반전 제동 (시험)</option></select></div>',
     '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
@@ -56,9 +57,11 @@
     head: '머리 위치 기준', pose: '몸통 기울기 시험',
     distance: '장거리 선제 제동 시험', damped: '장거리 중심 감쇠 시험',
     fast: '장거리 실시간 관측 시험', synced: '장거리 관측 보정 시험',
-    recover: '장거리 추적 복귀 시험', timed: '장거리 펄스 보정 시험'
+    recover: '장거리 추적 복귀 시험', timed: '장거리 펄스 보정 시험',
+    crossing: '장거리 급반전 제동 시험'
   };
-  const usesRecovery = mode => mode === 'recover' || mode === 'timed';
+  const usesTimedPulses = mode => mode === 'timed' || mode === 'crossing';
+  const usesRecovery = mode => mode === 'recover' || usesTimedPulses(mode);
   const alignsCapture = mode => mode === 'synced' || usesRecovery(mode);
   const usesStream = mode => mode === 'fast' || alignsCapture(mode);
   const headCheckDelayMs = 250;
@@ -318,6 +321,8 @@
     return null;
   }
 
+  const positionDistance = (first, next) => Math.hypot(first.x - next.x, first.y - next.y);
+
   function confirmsRecovery(s, capturedAt) {
     const anchor = s.lastVerifiedPose;
     if (s.missedHeads !== 1 || !anchor || !s.pose?.signal || !s.pose.body ||
@@ -325,9 +330,27 @@
       return false;
     }
     const gap = capturedAt - anchor.t;
-    const distance = (first, next) => Math.hypot(first.x - next.x, first.y - next.y);
     return gap > 0 && gap <= 220 && anchor.t >= layoutChange &&
-      distance(anchor.head, s.head) <= 0.075 && distance(anchor.body, s.pose.body) <= 0.075;
+      positionDistance(anchor.head, s.head) <= 0.075 && positionDistance(anchor.body, s.pose.body) <= 0.075;
+  }
+
+  function verifiedCrossingDirection(s, capturedAt) {
+    const anchor = s.lastVerifiedPose;
+    const pose = s.pose;
+    if (s.missedHeads || !anchor || anchor.t < layoutChange || !pose?.signal || !pose.body ||
+        anchor.reference !== pose.reference) return 0;
+    const dt = capturedAt - anchor.t;
+    if (dt < 65 || dt > 120 || positionDistance(anchor.body, pose.body) > 0.025) return 0;
+
+    const center = policy.settings.center;
+    const previousError = anchor.signalX - center;
+    const error = pose.signal.x - center;
+    const direction = Math.sign(error);
+    // Both poses must sit at least 0.15 rad from neutral on opposite sides.
+    const minLean = 0.0255;
+    const headDx = s.head.x - anchor.head.x;
+    return Math.abs(error) >= minLean && previousError * direction <= -minLean &&
+      headDx * direction >= 0.055 ? direction : 0;
   }
 
   function sceneCheck(s, now) {
@@ -415,10 +438,12 @@
         ? s.poseTracker?.observe(image, s.head, capturedAt) ?? null : null;
       const useRecovery = usesRecovery(s.controlMode);
       const verifiedRecovery = useRecovery && !last && confirmsRecovery(s, capturedAt);
+      const crossingDirection = s.controlMode === 'crossing' && last
+        ? verifiedCrossingDirection(s, capturedAt) : 0;
       s.missedHeads = 0;
       if (useRecovery) {
         s.lastVerifiedPose = s.pose?.signal && s.pose.body && Number.isFinite(s.pose.reference)
-          ? { t: capturedAt, head: s.head, body: s.pose.body, reference: s.pose.reference }
+          ? { t: capturedAt, head: s.head, body: s.pose.body, reference: s.pose.reference, signalX: s.pose.signal.x }
           : null;
       }
       if (!last && !verifiedRecovery) {
@@ -434,7 +459,7 @@
       let poseDecision=null;
       if (usePose && s.pose?.signal) {
         if (s.poseMissing >= 3) s.poseController = createPoseController(s.controlMode);
-        poseDecision=s.poseController.step(s.pose.signal, capturedAt, lastInput);
+        poseDecision=s.poseController.step(s.pose.signal, capturedAt, lastInput, crossingDirection);
         selected=poseDecision;
         s.activeSignal='pose';
         s.poseMissing=0;
@@ -444,7 +469,7 @@
       }
       s.predictionLatencyMs=selected.latencyMs;
       const holdMs = verifiedRecovery ? Math.min(selected.holdMs, 32) : selected.holdMs;
-      const timedPulse = s.controlMode === 'timed' && selected.action !== 0 && holdMs <= 35;
+      const timedPulse = usesTimedPulses(s.controlMode) && selected.action !== 0 && holdMs <= 35;
       const motionStatus = verifiedRecovery ? '추적 복귀 · 장거리 제어 중'
         : s.controlMode === 'pose' ? '몸통 기울기 제어 중' : '장거리 제어 중';
       return { status: s.activeSignal === 'pose'
