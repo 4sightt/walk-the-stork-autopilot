@@ -15,21 +15,32 @@ To update an unpacked installation, replace its files, click **Reload** on its c
 ## Use
 
 1. Open [Walk the Stork on WAFlash](https://waflash.org/2825) and wait for the extension panel.
-2. Click **한 판 자동 시작** for a single attempt, or **연속 자동 주행** to keep restarting after each confirmed end screen.
-3. The extension handles the WAFlash play button and the game's Space prompts as they appear. After **TRY AGAIN**, it waits for the ready screen before starting the next walk.
-4. Click **정지** at any time. Open **진단** to see the detected screen, canvas bounds, head position, last input, and recent transitions.
+2. Choose **균형 정책** before starting:
+   - **예측·제동 후보** (default): an experimental controller using speed prediction, approximate braking, coasting and short reversal suppression. This has **not** been shown to reach farther than the baseline in live play.
+   - **기준 0.3**: the unchanged 0.3 balance formula for comparison.
+   - **A/B 20회 자동 비교**: select **연속 자동 주행** to run A (baseline) five times, B (candidate) ten times, and A another five times. The extension stops after the twentieth completed run.
+3. Press **한 판 자동 시작** or **연속 자동 주행**. The extension handles the WAFlash play button, confirmed Space prompts and TRY AGAIN after game over.
+4. Press **정지** at any time. Tab switching, invalid screen state or lost input focus also stops the session.
+5. Click **주행 요약 CSV** or **프레임 CSV** to export the current page session's local observations. Data is held in memory only and is lost after reloading the page.
 
-Keep the game tab active and the canvas in view. If the panel reports that the game area is partly outside the viewport, scroll to it or zoom out. Switching tabs stops the session. An ambiguous screen or lost track suspends input, and the extension stops if it cannot confirm a valid transition.
+### What the data means
+
+- The summaries report observed **duration in seconds**, successful game-over transitions, left/right input counts, reversals, tracking misses and observation cadence.
+- **Distance in metres is not automatically measured**; the `metres` column is deliberately empty. Do not interpret duration as an independently verified distance or declare either policy better without actual game scores from comparable runs.
+- Frame logs are capped at the latest 24,000 frames to avoid unbounded memory usage. Summary history is capped at 500 runs. The extension never uploads these logs.
+- The A/B schedule controls run order, but does not equalize every environmental effect. Record actual end-screen distances separately before making a performance claim.
+
+Keep the game tab active and the canvas visible. Use **진단** to inspect screen state, controller policy, head position, last input and state transitions.
 
 ## Tests
 
-Run `node --test` from the repository root. The tests use synthetic pixels and mocked Chrome messaging for screen classification, tracking, input sequencing, and stop behavior.
+Run `node --test` from the repository root. The included tests cover screen classification, tracking, baseline behavior, candidate behavior, A/B assignment, telemetry, input sequencing and stop safety. Offline tests are not a substitute for live gameplay measurement.
 
 ## Permissions and privacy
 
 - **debugger**: Chrome's debugging protocol is used only after you explicitly start, to capture the selected game tab and send real keyboard events. Chrome may display its normal debugging warning.
 - **Site access** is restricted to `waflash.org`. The controller checks the exact `/2825` game path before starting.
-- No external telemetry, remote API, account access or score submission is included.
+- No external telemetry, remote API, account access or score submission is included. CSV exports happen only on explicit user clicks.
 - The game and its artwork are not bundled with this repository. Play it on its host website.
 
 ## License

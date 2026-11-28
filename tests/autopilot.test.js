@@ -108,7 +108,7 @@ test('balance control brakes in either direction and clears stale velocity', () 
   assert.ok(correction.holdMs >= 15 && correction.holdMs <= 58);
 });
 
-function contentHarness() {
+function contentHarness(options = {}) {
   let now = 1000;
   let screen;
   let hasHead = true;
@@ -129,7 +129,10 @@ function contentHarness() {
           shadowRoot: {
             getElementById(id) {
               if (!controls.has(id)) {
-                controls.set(id, { addEventListener(event, fn) { this[event] = fn; } });
+                controls.set(id, {
+                  value: id === 'policy' ? (options.mode || 'predictive') : undefined,
+                  addEventListener(event, fn) { this[event] = fn; }
+                });
               }
               return controls.get(id);
             }
@@ -163,6 +166,7 @@ function contentHarness() {
     atob, Blob,
     createImageBitmap: async () => ({ width: 640, height: 450, close() {} }),
     __storkAutopilotVision: mockVision, __storkAutopilotCore: policy,
+    __storkAutopilotMetrics: options.metrics,
     chrome: { runtime: {
       sendMessage: async request => { runId = request.id; return { ok: true }; },
       onMessage: { addListener(fn) { runtimeListener = fn; } }
@@ -317,4 +321,101 @@ test('an unverified retry target stops without ever sending mouse input', async 
   await harness.start();
   assert.match(await harness.done, /위치 또는 포커스/);
   assert.deepEqual(harness.log, ['attach', 'detach', 'STORK_STOPPED']);
+});
+
+
+test('predictive policy preserves neutral control, direction, and bounded pulses', () => {
+  const controller = policy.create('predictive');
+  assert.equal(controller.step({ x: 0.54 }, 0).action, 0);
+  const correction = controller.step({ x: 0.60 }, 100);
+  assert.equal(correction.action, -1);
+  assert.ok(correction.holdMs >= 16 && correction.holdMs <= 62);
+  const opposite = policy.create('predictive').step({ x: 0.48 }, 0);
+  assert.equal(opposite.action, 1);
+  assert.ok(opposite.holdMs <= 62);
+  assert.equal(policy.create('baseline').step({ x: 0.54 }, 0).action, 0);
+});
+
+test('predictive policy coasts during convergence and limits rapid reversals', () => {
+  const coasting = policy.create('predictive');
+  coasting.step({ x: 0.64 }, 0);
+  const quiet = coasting.step({ x: 0.59 }, 100);
+  assert.equal(quiet.action, 0);
+  assert.equal(quiet.coast, true);
+
+  const avoiding = policy.create('predictive');
+  avoiding.step({ x: 0.54 }, 0);
+  assert.equal(avoiding.step({ x: 0.61 }, 100).action, -1);
+  const blocked = avoiding.step({ x: 0.51 }, 160);
+  assert.equal(blocked.action, 0);
+  assert.equal(blocked.flipSuppressed, true);
+  assert.equal(blocked.flipsAvoided, 1);
+});
+
+test('predictive controller does not reuse stale, discontinuous or missing-frame velocity', () => {
+  const controller = policy.create('predictive');
+  controller.step({ x: 0.54 }, 1000);
+  assert.equal(controller.step({ x: 0.58 }, 1100).velocityValid, true);
+  const missed = controller.step({ x: 0.57 }, 1200, true);
+  assert.equal(missed.velocityValid, false);
+  assert.equal(missed.speed, 0);
+  const stale = controller.step({ x: 0.60 }, 1600);
+  assert.equal(stale.velocityValid, false);
+  assert.equal(stale.speed, 0);
+  assert.throws(() => controller.step({ x: NaN }, 1700), /Invalid head/);
+});
+
+test('local metrics separate observed gameovers from interruptions and export inspectable CSV', () => {
+  const metrics = load('metrics.js').__storkAutopilotMetrics;
+  metrics.beginRun('baseline', 1000);
+  metrics.record(1000, { x: 0.54, y: 0.49 });
+  metrics.record(1100, { x: 0.57, y: 0.50 }, { action: -1, holdMs: 32, speed: 0.2, projected: 0.05 });
+  metrics.record(1200, null);
+  metrics.finishRun('gameover', 1800);
+  metrics.beginRun('predictive', 2000);
+  metrics.record(2100, { x: 0.55 }, { action: 0, coast: true });
+  metrics.finishRun('interrupted', 2300);
+  assert.equal(metrics.snapshot().policies.baseline.completed, 1);
+  assert.equal(metrics.snapshot().policies.predictive.completed, 0);
+  assert.equal(metrics.snapshot().runs, 2);
+  assert.match(metrics.csv('runs'), /baseline,gameover,0\.8,3,1,1/);
+  assert.match(metrics.csv('runs'), /predictive,interrupted/);
+  assert.match(metrics.csv('frames'), /headX,headY,speed,projected/);
+  assert.match(metrics.csv('runs'), /metres/); // intentionally blank, not fabricated
+});
+
+test('selected controller is used for an entire run and completion is counted locally', async () => {
+  const metrics = load('metrics.js').__storkAutopilotMetrics;
+  const game = contentHarness({ mode: 'baseline', metrics });
+  game.press('single');
+  await game.see('walking');
+  await game.see('walking');
+  await game.see('over');
+  const finished = await game.see('over');
+  assert.equal(finished.stop, true);
+  assert.equal(metrics.snapshot().policies.baseline.completed, 1);
+  assert.equal(metrics.snapshot().policies.predictive.completed, 0);
+});
+
+
+test('20-run A/B schedule assigns ten runs per policy without contaminating baseline', () => {
+  const sequence = Array.from({ length: 20 }, (_, index) => policy.assignedMode(index));
+  assert.deepEqual(sequence.slice(0, 5), Array(5).fill('baseline'));
+  assert.deepEqual(sequence.slice(5, 15), Array(10).fill('predictive'));
+  assert.deepEqual(sequence.slice(15), Array(5).fill('baseline'));
+  assert.throws(() => policy.assignedMode(20), /ABBA index/);
+});
+
+test('A/B continuous mode records its first run under the baseline policy', async () => {
+  const metrics = load('metrics.js').__storkAutopilotMetrics;
+  const game = contentHarness({ mode: 'abba20', metrics });
+  game.press('continuous');
+  await game.see('walking');
+  await game.see('walking');
+  await game.see('over');
+  const retry = await game.see('over');
+  assert.equal(retry.command, 'retry');
+  assert.equal(metrics.snapshot().policies.baseline.completed, 1);
+  assert.equal(metrics.snapshot().policies.predictive.completed, 0);
+  assert.equal(game.count(), '완료한 판 1');
 });
