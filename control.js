@@ -37,13 +37,13 @@
     let last = null, speed = 0, lastAction = 0, lastActionAt = -Infinity;
     let suppressed = 0, coasts = 0, decisions = 0;
 
-    function step(head, capturedAt) {
+    function step(head, capturedAt, observationGap = false) {
       if (!Number.isFinite(head?.x) || !Number.isFinite(capturedAt) ||
           head.x < 0 || head.x > 1) throw new Error('Invalid head observation');
 
       const dtMs = last ? capturedAt - last.time : null;
       let velocityValid = false;
-      if (last && dtMs >= 35 && dtMs <= 240 &&
+      if (last && !observationGap && dtMs >= 35 && dtMs <= 240 &&
           Math.abs(head.x - last.x) <= 0.09) {
         const measured = clamp((head.x - last.x) / (dtMs / 1000), -1.2, 1.2);
         speed = speed * 0.52 + measured * 0.48;
