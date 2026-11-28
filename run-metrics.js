@@ -48,12 +48,21 @@
         }
       }
       // Bounded pre-fall evidence, without screenshots or full-frame persistence.
+      // Retain roughly the last 6–8 seconds of decisions for each completed
+      // round. This bounded telemetry is enough to inspect a fall without
+      // keeping screenshots or unlimited frame CSVs.
       tail.push({
-        t: row.t, tracking: row.tracking, signal: row.signal, angle: row.angle,
-        action: row.action, holdMs: row.holdMs, velocityFallback: row.velocityFallback,
-        decisionReason: row.decisionReason, frameIntervalMs: row.frameIntervalMs
+        t: row.t, screen: row.screen, tracking: row.tracking, poseTracking: row.poseTracking,
+        signal: row.signal, headX: row.headX, bodyX: row.bodyX, angle: row.angle,
+        pseudoX: row.pseudoX, poseForecast: row.poseForecast,
+        action: row.action, requestedAction: row.requestedAction, holdMs: row.holdMs,
+        speed: row.speed, velocityFallback: row.velocityFallback,
+        decisionReason: row.decisionReason, frameIntervalMs: row.frameIntervalMs,
+        captureSource: row.captureSource, focusState: row.focusState,
+        requestedPulseMs: row.requestedPulseMs,
+        keyDownEventAt: row.keyDownEventAt, keyUpEventAt: row.keyUpEventAt
       });
-      if (tail.length > 12) tail.shift();
+      if (tail.length > 80) tail.shift();
     }
     function addHeadRejection(stage) {
       const name = typeof stage === 'string' && /^[a-z-]{1,30}$/.test(stage) ? stage : 'unknown';
