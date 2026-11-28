@@ -95,11 +95,18 @@
     return { step };
   }
 
+  // Fixed 20-run ABBA-style assignment: A5 / B5 / B5 / A5.
+  function assignedMode(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= 20)
+      throw new Error('ABBA index must be within 0..19');
+    return index < 5 || index >= 15 ? 'baseline' : 'predictive';
+  }
+
   function create(mode = 'baseline') {
     if (mode === 'baseline') return createBaseline();
     if (mode === 'predictive') return createPredictive();
     throw new Error('Unknown controller policy: ' + mode);
   }
 
-  globalThis.__storkAutopilotCore = { create, modes: ['baseline', 'predictive'] };
+  globalThis.__storkAutopilotCore = { create, assignedMode, modes: ['baseline', 'predictive'] };
 })();
