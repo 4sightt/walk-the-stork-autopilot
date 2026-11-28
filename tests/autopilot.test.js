@@ -250,6 +250,7 @@ function contentHarness(options = {}) {
   let runtimeListener;
   let runId;
   let exportBlob;
+  let archived = Array.isArray(options.records) ? structuredClone(options.records) : null;
   const controls = new Map();
   const documentEvents = new Map();
   const windowEvents = new Map();
@@ -276,7 +277,9 @@ function contentHarness(options = {}) {
                   ? /<option value="([^"]+)" selected>/.exec(this.innerHTML)?.[1]
                   : options.mode || 'head';
                 controls.set(id, { value: id === 'controlMode' ? mode : undefined,
-                  addEventListener(event, fn) { this[event] = fn; } });
+                  addEventListener(event, fn) { this[event] = fn; },
+                  replaceChildren(...items) { this.options = items; this.value = items[0]?.value ?? ''; },
+                  removeAttribute(key) { delete this[key]; } });
               }
               return controls.get(id);
             }
@@ -315,7 +318,8 @@ function contentHarness(options = {}) {
   };
   load('content.js', {
     document, innerWidth: 640, innerHeight: 450, window: {
-      scrollX: 12, scrollY: 30, addEventListener(type, fn) { windowEvents.set(type, fn); }
+      scrollX: 12, scrollY: 30, confirm: () => options.confirmArchive === true,
+      addEventListener(type, fn) { windowEvents.set(type, fn); }
     },
     location: { origin: 'https://waflash.org', pathname: '/2825' },
     crypto: { randomUUID: () => 'test-session' },
@@ -343,7 +347,15 @@ function contentHarness(options = {}) {
     chrome: { runtime: {
       sendMessage: async request => {
         requests.push(request);
-        if (request.type === 'STORK_RUNS_LIST') return { ok: false, message: 'Test fixture has no records' };
+        if (request.type === 'STORK_RUNS_LIST') return archived
+          ? { ok: true, records: structuredClone(archived) }
+          : { ok: false, message: 'Test fixture has no records' };
+        if (request.type === 'STORK_RUNS_CLEAR') {
+          if (!archived) return { ok: false, message: 'No history' };
+          const ids = new Set(request.snapshot.map(record => record.runId));
+          archived = archived.filter(record => !ids.has(record.runId));
+          return { ok: true, cleared: ids.size };
+        }
         runId = request.id;
         return { ok: true };
       },
@@ -358,6 +370,13 @@ function contentHarness(options = {}) {
   return {
     requests,
     press: mode => controls.get(mode).click(),
+    saveBatch: async () => {
+      await controls.get('exportRuns').click();
+      return exportBlob?.text();
+    },
+    batchRecords: () => archived,
+    saveLabel: () => controls.get('exportRuns').textContent,
+    saveStatus: () => controls.get('logStatus').textContent,
     armEvidence() {
       controls.get('armEvidence').checked = true;
       controls.get('armEvidence').change();
@@ -1623,4 +1642,22 @@ test('automatic recording includes head rejection stages without arming detailed
   game.finish('사용자 정지');
   const csv = await game.export();
   assert.doesNotMatch(csv, /headRejectStage/);
+});
+
+test('the single visible archive control downloads time-based records then clears after confirmation', async () => {
+  const completed = {
+    runId: 'archive-test:1', startedAt: 1000, endedAt: 81200,
+    endType: 'confirmed_game_over', mode: 'crossing-head-recheck',
+    metrics: { headMisses: 3, focusBlurs: 0 }
+  };
+  const game = contentHarness({ records: [completed], confirmArchive: true, panelDefault: true });
+  const csv = await game.saveBatch();
+  assert.match(csv, /durationSec/);
+  assert.match(csv, /80\\.2/);
+  assert.match(csv, /headMisses/);
+  assert.match(game.saveLabel(), /기록 비우기/);
+  assert.equal(game.batchRecords().length, 1);
+  await game.saveBatch();
+  assert.equal(game.batchRecords().length, 0);
+  assert.match(game.saveStatus(), /정리 완료/);
 });
