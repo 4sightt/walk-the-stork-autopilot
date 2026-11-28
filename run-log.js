@@ -41,6 +41,7 @@
       let next = { ...record };
       const entries = await storage.get(null);
       const existing = entries[key];
+      next.revision = (existing?.revision ?? 0) + 1;
       if (!existing && Object.keys(entries).filter(name => name.startsWith(prefix)).length >= maxRounds) {
         throw new Error('로컬 판 기록 2000개 한도 · CSV 백업 후 기록 정리가 필요합니다.');
       }
@@ -101,7 +102,8 @@
           (item.endType === 'interrupted' && record?.endType === 'in_progress' &&
             record?.endedAt == null);
         if (!record || record.startedAt !== item.startedAt ||
-            (record.endedAt ?? null) !== item.endedAt || !exactEnd) {
+            (record.endedAt ?? null) !== item.endedAt || !exactEnd ||
+            (record.revision ?? null) !== (item.revision ?? null)) {
           throw new Error('파일 저장 이후 기록이 변경되었습니다. 다시 내려받아 주세요.');
         }
         keys.push(key);
