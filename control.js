@@ -122,7 +122,11 @@
 (() => {
   'use strict';
   const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
-  const settings=Object.freeze({gain:8,damping:1.1,center:0.595,invert:false});
+  // The fixed controller equations stay untouched. Its normalized horizontal
+  // target is game-specific: WAFlash's upright/ready pose centers the round
+  // head near 0.54, while a target from a different stork graphic biases it.
+  // This 0.54 value is a starting calibration, not a measured long-run optimum.
+  const settings=Object.freeze({gain:8,damping:1.1,center:0.54,invert:false});
   function create() {
     const core=globalThis.__storkAutopilotFixedCore.create();
     let last=null;
