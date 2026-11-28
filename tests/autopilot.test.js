@@ -447,7 +447,10 @@ test('page focus events are opt-in and precede the existing hidden-tab stop requ
   baseline.press('single');
   baseline.fireFocus(false);
   baseline.hideTab();
-  assert.deepEqual(Array.from(baseline.requests, r => r.type), ['STORK_START', 'STORK_STOP']);
+  assert.deepEqual(Array.from(baseline.requests, r => r.type),
+    ['STORK_START', 'STORK_FOCUS_EVENT', 'STORK_FOCUS_EVENT', 'STORK_STOP']);
+  assert.equal(baseline.requests[1].event.type, 'window.blur');
+  assert.equal(baseline.requests[2].event.type, 'document.visibilitychange');
   assert.equal(baseline.requests[0].focusDiagnostics, undefined);
   const game = contentHarness();
   game.armFocusTrace();
