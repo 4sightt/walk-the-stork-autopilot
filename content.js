@@ -39,7 +39,8 @@
     '<option value="damped">장거리 · 중심 감쇠 (시험)</option>',
     '<option value="fast">장거리 · 실시간 관측 (시험)</option>',
     '<option value="synced">장거리 · 관측 보정 (시험)</option>',
-    '<option value="recover">장거리 · 추적 복귀 (시험)</option></select></div>',
+    '<option value="recover">장거리 · 추적 복귀 (시험)</option>',
+    '<option value="timed">장거리 · 펄스 보정 (시험)</option></select></div>',
     '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
@@ -55,9 +56,10 @@
     head: '머리 위치 기준', pose: '몸통 기울기 시험',
     distance: '장거리 선제 제동 시험', damped: '장거리 중심 감쇠 시험',
     fast: '장거리 실시간 관측 시험', synced: '장거리 관측 보정 시험',
-    recover: '장거리 추적 복귀 시험'
+    recover: '장거리 추적 복귀 시험', timed: '장거리 펄스 보정 시험'
   };
-  const alignsCapture = mode => mode === 'synced' || mode === 'recover';
+  const usesRecovery = mode => mode === 'recover' || mode === 'timed';
+  const alignsCapture = mode => mode === 'synced' || usesRecovery(mode);
   const usesStream = mode => mode === 'fast' || alignsCapture(mode);
   const headCheckDelayMs = 250;
   const createPoseController = mode => policy.create({
@@ -243,6 +245,7 @@
       observedAt: message.observedAt, supersededScreenshot: message.supersededScreenshot,
       sceneCheck: message.sceneCheck,
       verifiedRecovery: decision.verifiedRecovery,
+      timedPulse: decision.timedPulse,
       ...pulse,
       ...(decision.controllerVersion ? diagnostics.decisionFields(decision) : {})
     });
@@ -410,7 +413,7 @@
       const usePose = s.controlMode !== 'head';
       s.pose = usePose
         ? s.poseTracker?.observe(image, s.head, capturedAt) ?? null : null;
-      const useRecovery = s.controlMode === 'recover';
+      const useRecovery = usesRecovery(s.controlMode);
       const verifiedRecovery = useRecovery && !last && confirmsRecovery(s, capturedAt);
       s.missedHeads = 0;
       if (useRecovery) {
@@ -440,12 +443,13 @@
         s.poseMissing++;
       }
       s.predictionLatencyMs=selected.latencyMs;
+      const holdMs = verifiedRecovery ? Math.min(selected.holdMs, 32) : selected.holdMs;
+      const timedPulse = s.controlMode === 'timed' && selected.action !== 0 && holdMs <= 35;
       const motionStatus = verifiedRecovery ? '추적 복귀 · 장거리 제어 중'
         : s.controlMode === 'pose' ? '몸통 기울기 제어 중' : '장거리 제어 중';
       return { status: s.activeSignal === 'pose'
         ? motionStatus : usePose ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected,
-        holdMs: verifiedRecovery ? Math.min(selected.holdMs, 32) : selected.holdMs,
-        verifiedRecovery: verifiedRecovery || undefined,
+        holdMs, verifiedRecovery: verifiedRecovery || undefined, timedPulse: timedPulse || undefined,
         baselineForecast: base.projected, poseForecast: poseDecision?.projected };
     }
 

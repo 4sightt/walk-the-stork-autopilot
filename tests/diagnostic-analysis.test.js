@@ -19,6 +19,7 @@ test('legacy rows keep requested input separate from delivery and leave the end 
   assert.equal(run.trackedSeconds, 0.1);
   assert.deepEqual(run.requested, { left: 1, right: 0 });
   assert.equal(run.holdRequestedMs.max, 47);
+  assert.deepEqual(run.shortPulseTiming, {});
   assert.equal(run.tail.pulses.domHoldMs.n, 0);
   assert.equal(run.tail.pulses.oppositeSwingEvents.length, 0);
 });
@@ -48,6 +49,8 @@ test('analyzer distinguishes suppressed outward motion, later delivery, a swing 
   assert.equal(tail.outwardEpisodes[0].correctionDecisionMs, 100);
   assert.equal(tail.outwardEpisodes[0].correctionDownMs, 123);
   assert.equal(tail.pulses.domHoldMs.median, 39);
+  assert.equal(finished.shortPulseTiming[35].deliveredMs.median, 39);
+  assert.equal(finished.shortPulseTiming[35].errorMs.median, 4);
   assert.equal(tail.pulses.domDownToObservationMs.median, 77);
   assert.equal(tail.pulses.motion.pose.withPulse, 1);
   assert.equal(tail.pulses.oppositeSwingEvents.length, 1);

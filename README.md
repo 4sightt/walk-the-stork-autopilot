@@ -57,6 +57,8 @@ The CSV marks interventions as `reversal-brake`. Use the actual distance on the 
 
 During a walk, the streaming modes switch to regular screenshots after an unclassified screen or 250 ms without a verified head. They resume streaming after the walking screen and head are recognized. Continuous mode still requires two consecutive game-over observations before clicking **TRY AGAIN**. An unresolved screen or lost track can still trigger a safety stop.
 
+**장거리 · 펄스 보정 (시험)** adds a release deadline to the tracking-recovery mode. For arrow pulses of up to 35 ms, it anchors the target to the key-down dispatch and sets an early timer, then waits for the remaining time. This targets excess hold time from command acknowledgement and timer delays. Use the paired browser key events and the game's result screen to compare it with **장거리 · 추적 복귀 (시험)**.
+
 ## Diagnose balance failures
 
 Open **진단** to see the head, torso, measured angle, reference angle and active signal. After stopping, select **진단 CSV 내보내기** to download up to 2,400 recent frame and round-event rows. The buffer lives in page memory, so export before starting another session or reloading.
@@ -68,6 +70,7 @@ Run `node scripts/analyze-balance.js path/to/diagnostics.csv` to summarize each 
 - `observedAt` records the midpoint estimate used for a fallback screenshot in capture alignment mode. `supersededScreenshot` marks decisions that used a newer stream frame that arrived while the screenshot was in flight. The JSON report includes the time from the first game-over detection to confirmation.
 - `verifiedRecovery` marks the first position-only decision after a verified recovery. The JSON report counts those decisions and how many requested a nonzero pulse.
 - `sceneCheck` marks a forced screenshot for an unclassified screen (`unknown`), extended tracking loss (`head-lost`), or a possible end screen (`game-over`). The JSON report counts each reason per round.
+- `timedPulse` marks decisions that use the release deadline. The JSON report groups short pulses by requested duration and shows the browser key event duration and its difference from the request.
 - The script screens for a 0.45 rad torso deviation or an 0.08 normalized head deviation, and uses outward speed thresholds of 0.40 rad/s and 0.10 normalized widths/s respectively. It reports opposite swings within 500 ms and skips derivatives across tracking gaps. These thresholds flag observations for review. Timing and motion alone cannot attribute a fall to a pulse.
 - Earlier exports still work. Missing input clocks, suppression reasons, and round-end events limit what can be inferred from those files.
 

@@ -561,6 +561,25 @@ test('early recovery requires a recent, continuous walking pose in recovery mode
   }
 });
 
+test('pulse timing mode uses deadlines only for short directional corrections', async () => {
+  const game = contentHarness({ mode: 'timed', headX: 0.54, bodyAvailable: true });
+  game.setPoseX(0.54);
+  game.press('continuous');
+  await game.see('walking');
+  assert.equal((await game.layout()).stream.alignTimes, true);
+  assert.equal((await game.see('walking', 80)).timedPulse, undefined);
+  await game.see('walking', 80, false);
+  game.setPoseX(0.665);
+  const recovered = await game.see('walking', 80);
+  assert.equal(recovered.verifiedRecovery, true);
+  assert.equal(recovered.holdMs, 32);
+  assert.equal(recovered.timedPulse, true);
+  game.setPoseX(0.84);
+  const large = await game.see('walking', 80);
+  assert.ok(large.holdMs > 35);
+  assert.equal(large.timedPulse, undefined);
+});
+
 test('a stream-unknown end screen triggers screenshot confirmation and continuous restart', async () => {
   const game = contentHarness({ mode: 'recover', bodyAvailable: true });
   game.press('continuous');
@@ -738,7 +757,7 @@ function debuggerHarness(input, authorization) {
   const down = new Promise(resolve => { pressed = resolve; });
   const done = new Promise(resolve => { stopped = resolve; });
   load('background.js', {
-    URL, AbortController, setTimeout, clearTimeout,
+    URL, AbortController, performance, setTimeout, clearTimeout,
     chrome: {
       runtime: { onMessage: event('runtime') },
       tabs: {
@@ -778,6 +797,14 @@ function debuggerHarness(input, authorization) {
 
 test('user stop releases a held key before debugger detach', async () => {
   const harness = debuggerHarness({ action: -1, holdMs: 65 });
+  await harness.start();
+  await harness.down;
+  await harness.stop();
+  assert.deepEqual(harness.log, ['attach', 'rawKeyDown', 'keyUp', 'detach', 'STORK_STOPPED']);
+});
+
+test('user stop releases a timed pulse before debugger detach', async () => {
+  const harness = debuggerHarness({ action: -1, holdMs: 32, timedPulse: true });
   await harness.start();
   await harness.down;
   await harness.stop();
@@ -834,6 +861,45 @@ test('Chrome debugger arrow pulses include timing and unique IDs', async () => {
   assert.deepEqual(events.map(event => event.type),
     ['rawKeyDown', 'keyUp', 'rawKeyDown', 'keyUp']);
   assert.ok(source.includes('Math.min(82, Math.max(15,'));
+});
+
+test('short pulse deadline absorbs acknowledgement delay and coarse timer lateness', async () => {
+  const listeners = () => ({ addListener() {} });
+  const source = readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
+  const waits = [];
+  let clock = 1000;
+  let downAck = 4;
+  const scope = {
+    chrome: {
+      runtime: { onMessage: listeners() },
+      tabs: { onActivated: listeners(), onUpdated: listeners(), onRemoved: listeners() },
+      debugger: {
+        onDetach: listeners(), onEvent: listeners(),
+        sendCommand: async (_, method, params) => { clock += params.type === 'rawKeyDown' ? downAck : 1; }
+      }
+    },
+    Date: { now: () => clock }, performance: { now: () => clock },
+    setTimeout: (fn, ms) => {
+      waits.push(ms);
+      queueMicrotask(() => { clock += ms + (ms >= 30 ? 8 : 1); fn(); });
+      return 1;
+    },
+    clearTimeout() {}
+  };
+  vm.runInNewContext(source + '\nglobalThis.__testExecute = execute;', scope);
+  const s = { pulseId: 0, target: { tabId: 1 }, abort: new AbortController() };
+  const ordinary = await scope.__testExecute(s, { action: -1, holdMs: 32 }, 500);
+  assert.equal(ordinary.keyUpSentAt - ordinary.keyDownAt, 44);
+  assert.deepEqual(waits.splice(0), [32]);
+
+  const timed = await scope.__testExecute(s, { action: -1, holdMs: 32, timedPulse: true }, 600);
+  assert.equal(timed.keyUpSentAt - timed.keyDownAt, 33);
+  assert.deepEqual(waits.splice(0), [20, 7]);
+
+  downAck = 34;
+  const overdue = await scope.__testExecute(s, { action: 1, holdMs: 32, timedPulse: true }, 700);
+  assert.equal(overdue.keyUpSentAt - overdue.keyDownAt, 34);
+  assert.deepEqual(waits, []);
 });
 
 

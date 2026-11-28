@@ -6,6 +6,7 @@ const streamMinIntervalMs = 65;
 const streamMaxAgeMs = 45;
 const streamWaitMs = 35;
 const alignedStreamWaitMs = 12;
+const shortPulseTimerMarginMs = 8;
 const keys = {
   ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 },
   ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
@@ -44,15 +45,21 @@ function message(s, type, details = {}) {
   return chrome.tabs.sendMessage(s.target.tabId, { type, id: s.id, ...details }, { frameId: 0 });
 }
 
-async function press(s, label, ms) {
+async function press(s, label, ms, timedPulse = false) {
   const key = keys[label];
+  const releaseDeadline = timedPulse ? performance.now() + ms : null;
   const keyDownAt = Date.now();
   let keyDownAckAt;
   let keyUpSentAt;
   try {
     await send(s, 'Input.dispatchKeyEvent', { ...key, type: 'rawKeyDown' });
     keyDownAckAt = Date.now();
-    await delay(s, ms);
+    if (releaseDeadline === null) await delay(s, ms);
+    else {
+      // Wake early once and use a second timer only for the remaining part of the pulse.
+      await delay(s, Math.floor(releaseDeadline - performance.now() - shortPulseTimerMarginMs));
+      await delay(s, Math.floor(releaseDeadline - performance.now()));
+    }
   } finally {
     keyUpSentAt = Date.now();
     await send(s, 'Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
@@ -97,7 +104,7 @@ async function execute(s, reply, decisionT) {
   }
   if (reply?.action === -1 || reply?.action === 1) {
     const holdMs = Math.min(82, Math.max(15, Number(reply.holdMs) || 25));
-    const input = await press(s, reply.action === -1 ? 'ArrowLeft' : 'ArrowRight', holdMs);
+    const input = await press(s, reply.action === -1 ? 'ArrowLeft' : 'ArrowRight', holdMs, reply.timedPulse === true);
     return { ...input, decisionT };
   }
   return null;

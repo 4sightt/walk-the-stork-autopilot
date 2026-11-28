@@ -119,6 +119,27 @@ function directions(rows, field) {
   };
 }
 
+function shortPulseTiming(rows, decisions) {
+  const targets = new Map();
+  for (const row of decisions) {
+    const target = number(row, 'holdMs');
+    if (target >= 15 && target <= 35 && Math.abs(number(row, 'action')) === 1) {
+      targets.set(number(row, 't'), target);
+    }
+  }
+  const groups = new Map();
+  for (const row of rows) {
+    const target = targets.get(number(row, 'pulseDecisionT'));
+    const delivered = span(number(row, 'keyUpEventAt'), number(row, 'keyDownEventAt'));
+    if (target === undefined || delivered === null) continue;
+    if (!groups.has(target)) groups.set(target, []);
+    groups.get(target).push(delivered);
+  }
+  return Object.fromEntries([...groups].map(([target, delivered]) => [target, {
+    deliveredMs: distribution(delivered), errorMs: distribution(delivered.map(ms => ms - target))
+  }]));
+}
+
 function inspectPulses(rows, tailStart, tailEnd) {
   const byTime = new Map(rows.flatMap((row, i) => number(row, 'action') === null ? [] : [[number(row, 't'), i]]));
   const pulses = rows.filter(row => {
@@ -289,6 +310,7 @@ function analyzeRun(id, rows) {
     decisionIntervalMs: distribution(decisions.map((row, i) =>
       span(number(row, 'decisionAt'), number(decisions[i - 1], 'decisionAt')))),
     holdRequestedMs: distribution(decisions.filter(row => number(row, 'action')).map(row => number(row, 'holdMs'))),
+    shortPulseTiming: shortPulseTiming(rows, decisions),
     horizonMs: distribution(decisions.map(row => number(row, 'latencyMs'))),
     tail: {
       decisions: tailDecisions.length,
