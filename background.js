@@ -117,7 +117,7 @@ async function press(s, label, ms, timedPulse = false) {
 
 async function click(s, { x, y }, label) {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) {
-    throw new Error('게임 클릭 좌표 오류');
+    throw new Error('Invalid game click coordinates');
   }
   const button = { x, y, button: 'left', clickCount: 1 };
   const start = Date.now();
@@ -135,12 +135,12 @@ async function execute(s, reply, decisionT) {
     const command = reply.command;
     const authorization = await message(s, 'STORK_AUTHORIZE', { command });
     if (s.abort.signal.aborted) return null;
-    if (!authorization) throw new Error('입력 전 게임 위치 또는 포커스가 바뀜');
+    if (!authorization) throw new Error('Game position or keyboard focus changed before input');
     if (command === 'space' && authorization.focused) return press(s, 'Space', 66);
     if (command === 'player' || command === 'retry') {
-      return click(s, authorization, command === 'player' ? 'WAFlash 재생' : 'TRY AGAIN');
+      return click(s, authorization, command === 'player' ? 'WAFlash Play' : 'TRY AGAIN');
     }
-    throw new Error('알 수 없는 게임 입력');
+    throw new Error('Unknown game input');
   }
   if (reply?.action === -1 || reply?.action === 1) {
     const holdMs = Math.min(82, Math.max(15, Number(reply.holdMs) || 25));
@@ -346,7 +346,7 @@ function close(s, reason, source = 'session') {
         await writeRound(s, s.round);
       }
     } catch (error) {
-      reason += ' · 판 기록 저장 실패 · ' + error.message;
+      reason += ' · Could not save run record · ' + error.message;
     }
     sessions.delete(s.target.tabId);
     await message(s, 'STORK_STOPPED', { reason, input }).catch(() => {});
@@ -374,7 +374,7 @@ async function loop(s) {
           try {
             await recordRound(s, reply.roundEvent);
           } catch (error) {
-            return { stop: true, reason: '판 기록 저장 실패 · ' + error.message };
+            return { stop: true, reason: 'Could not save run record · ' + error.message };
           }
         }
         return reply;
@@ -393,12 +393,12 @@ async function loop(s) {
       await delay(s, Math.max(s.lastInput ? 0 : 12, 45 - elapsed));
     }
   } catch (error) {
-    await close(s, '캡처 또는 입력 실패 · ' + (error.message || error));
+    await close(s, 'Capture or input failed · ' + (error.message || error));
   }
 }
 
 async function start(tabId, id, focusDiagnostics, recordingOptions) {
-  if (sessions.has(tabId)) return { ok: false, message: '이전 자동 주행이 종료되는 중' };
+  if (sessions.has(tabId)) return { ok: false, message: 'Previous autopilot session is still stopping' };
   const s = {
     id, target: { tabId }, abort: new AbortController(), attached: false, pulseId: 0,
     persistRuns: recordingOptions?.save !== false,
@@ -415,7 +415,7 @@ async function start(tabId, id, focusDiagnostics, recordingOptions) {
   sessions.set(tabId, s);
   s.setup = (async () => {
     const tab = await chrome.tabs.get(tabId);
-    if (!tab.active || !allowed(tab.url)) throw new Error('표시된 와플래시 황새 게임 탭에서만 실행 가능');
+    if (!tab.active || !allowed(tab.url)) throw new Error('Open the visible WAFlash Stork game tab to start');
     s.windowId = tab.windowId;
     if (s.abort.signal.aborted) return;
     await chrome.debugger.attach(s.target, '1.3');
@@ -427,7 +427,7 @@ async function start(tabId, id, focusDiagnostics, recordingOptions) {
     if (!s.abort.signal.aborted) void loop(s);
     return { ok: true };
   } catch (error) {
-    await close(s, '시작 실패 · ' + error.message);
+    await close(s, 'Start failed · ' + error.message);
     return { ok: false, message: error.message };
   }
 }
@@ -445,7 +445,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
   if (request?.type === 'STORK_RUNS_CLEAR') {
     if (sessions.size) {
-      sendResponse({ ok: false, message: '주행 종료 후 기록을 비울 수 있습니다.' });
+      sendResponse({ ok: false, message: 'Stop the run before clearing saved records.' });
       return;
     }
     runStore().clearArchived(request.snapshot, new Set()).then(
@@ -479,7 +479,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (s?.id === request.id && request.metrics && typeof request.metrics === 'object') {
       s.latestMetrics = request.metrics;
     }
-    const stopped = s?.id === request.id ? close(s, request.reason || '사용자 정지', source) : Promise.resolve();
+    const stopped = s?.id === request.id ? close(s, request.reason || 'User stopped', source) : Promise.resolve();
     stopped.then(() => sendResponse({ ok: true }));
     return true;
   }
@@ -490,7 +490,7 @@ chrome.debugger.onDetach.addListener(({ tabId }, reason) => {
   if (s) recordFocus(s, 'debugger.onDetach', { reason });
   if (!s || !s.attached) return;
   s.attached = false;
-  void close(s, '디버거 연결 종료 · ' + reason, 'debugger.onDetach');
+  void close(s, 'Debugger disconnected · ' + reason, 'debugger.onDetach');
 });
 
 chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
@@ -508,7 +508,7 @@ chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   for (const s of sessions.values()) {
     recordFocus(s, 'tabs.onActivated', { tabId, windowId, gameTab: s.target.tabId === tabId });
-    if (s.windowId === windowId && s.target.tabId !== tabId) void close(s, '게임 탭 비활성화', 'tabs.onActivated');
+    if (s.windowId === windowId && s.target.tabId !== tabId) void close(s, 'Game tab inactive', 'tabs.onActivated');
   }
 });
 chrome.windows?.onFocusChanged?.addListener(windowId => {
@@ -518,11 +518,11 @@ chrome.windows?.onFocusChanged?.addListener(windowId => {
 });
 chrome.tabs.onRemoved.addListener(tabId => {
   const s = sessions.get(tabId);
-  if (s) void close(s, '게임 탭 닫힘', 'tabs.onRemoved');
+  if (s) void close(s, 'Game tab closed', 'tabs.onRemoved');
 });
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   const s = sessions.get(tabId);
   if (s && (change.status === 'loading' || (change.url && !allowed(change.url)))) {
-    void close(s, '게임 탭 이동', 'tabs.onUpdated');
+    void close(s, 'Game tab navigated', 'tabs.onUpdated');
   }
 });
