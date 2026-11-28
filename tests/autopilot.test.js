@@ -323,7 +323,7 @@ function contentHarness(options = {}) {
     },
     location: { origin: 'https://waflash.org', pathname: '/2825' },
     crypto: { randomUUID: () => 'test-session' },
-    Date: { now: () => now },
+    Date: class FixedClockDate extends Date { static now() { return now; } },
     atob, Blob, performance: { timeOrigin: 0, now: () => now },
     setTimeout() {},
     URL: {
