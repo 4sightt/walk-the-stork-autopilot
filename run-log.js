@@ -21,14 +21,14 @@
   }
 
   function stopType(reason) {
-    if (reason.startsWith('게임이 키보드 포커스를 잃음')) return 'focus_loss';
-    if (reason.startsWith('황새 추적 소실')) return 'tracking_failure';
-    if (reason.startsWith('게임 화면을 확인하지 못함') || reason.startsWith('주행 중 예상하지 못한 화면 전환')) {
+    if (reason.startsWith('Game lost keyboard focus')) return 'focus_loss';
+    if (reason.startsWith('Head tracking lost')) return 'tracking_failure';
+    if (reason.startsWith('Game screen not recognized') || reason.startsWith('Unexpected screen while walking')) {
       return 'scene_failure';
     }
-    if (reason.startsWith('게임 탭 비활성화')) return 'tab_inactive';
-    if (reason.startsWith('게임 탭 이동') || reason.startsWith('게임 탭 닫힘')) return 'tab_closed_or_navigated';
-    if (reason === '사용자 정지') return 'user_stop';
+    if (reason.startsWith('Game tab inactive')) return 'tab_inactive';
+    if (reason.startsWith('Game tab navigated') || reason.startsWith('Game tab closed')) return 'tab_closed_or_navigated';
+    if (reason === 'User stopped') return 'user_stop';
     return 'session_stop';
   }
 
@@ -43,7 +43,7 @@
       const existing = entries[key];
       next.revision = (existing?.revision ?? 0) + 1;
       if (!existing && Object.keys(entries).filter(name => name.startsWith(prefix)).length >= maxRounds) {
-        throw new Error('로컬 판 기록 2000개 한도 · CSV 백업 후 기록 정리가 필요합니다.');
+        throw new Error('2,000 saved runs reached. Export your CSV and clear archived records first.');
       }
       if (next.evidence) {
         const existingBytes = Object.entries(entries)
@@ -70,11 +70,11 @@
 
     async function setDistance(runId, value) {
       const distanceM = parseDistance(value);
-      if (distanceM === null) throw new Error('게임 화면에 표시된 거리 숫자를 입력해 주세요.');
+      if (distanceM === null) throw new Error('Enter a numeric distance shown on the game screen.');
       const key = prefix + runId;
       const record = (await storage.get(key))[key];
       if (!record || !record.distanceKind) {
-        throw new Error('종료가 확인된 판의 거리를 저장할 수 있습니다.');
+        throw new Error('Only a finished round can have a saved distance.');
       }
       await put({ ...record, distanceM, distanceStatus: 'manual_verified' });
     }
@@ -83,7 +83,7 @@
     // A newly started, resumed or modified round cannot be cleared accidentally.
     async function clearArchived(snapshot, activeRunIds = new Set()) {
       if (!Array.isArray(snapshot) || !snapshot.length || snapshot.length > maxRounds) {
-        throw new Error('확인된 저장 대상이 없습니다.');
+        throw new Error('No confirmed export snapshot available.');
       }
       const keys = [];
       const seen = new Set();
@@ -93,7 +93,7 @@
             !(Number.isFinite(item.endedAt) || (item.endedAt === null &&
               item.endType === 'interrupted')) || item.endType === 'in_progress' ||
             activeRunIds.has(item.runId)) {
-          throw new Error('주행 중이거나 변경된 기록은 비울 수 없습니다.');
+          throw new Error('Active or modified records cannot be cleared.');
         }
         seen.add(item.runId);
         const key = prefix + item.runId;
@@ -104,7 +104,7 @@
         if (!record || record.startedAt !== item.startedAt ||
             (record.endedAt ?? null) !== item.endedAt || !exactEnd ||
             (record.revision ?? null) !== (item.revision ?? null)) {
-          throw new Error('파일 저장 이후 기록이 변경되었습니다. 다시 내려받아 주세요.');
+          throw new Error('Records changed since export. Download the latest CSV again.');
         }
         keys.push(key);
       }
