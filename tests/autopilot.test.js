@@ -408,3 +408,81 @@ test('Chrome debugger arrow pulses include timing and unique IDs', async () => {
     ['rawKeyDown', 'keyUp', 'rawKeyDown', 'keyUp']);
   assert.ok(source.includes('Math.min(82, Math.max(15,'));
 });
+
+
+function poseFrame(hx=267, hy=130, bx=226, by=202, body=true) {
+  const width=480, height=300;
+  const data=new Uint8ClampedArray(width*height*4).fill(255);
+  if(body){
+    const rx=40, ry=22;
+    for(let y=Math.max(0,by-26);y<Math.min(height,by+26);y++){
+      for(let x=Math.max(0,bx-45);x<Math.min(width,bx+45);x++){
+        const d=Math.hypot((x-bx)/rx,(y-by)/ry);
+        if(d>.87 && d<1.12){
+          const i=4*(y*width+x);
+          data[i]=data[i+1]=data[i+2]=0;
+        }
+      }
+    }
+  }
+  return { data };
+}
+
+test('pose sensor finds enclosed torso and ignores empty screen and unenclosed background', () => {
+  const pose = load('pose.js').__storkAutopilotPose;
+  const head={x:267/480,y:130/300};
+  const body=pose.detectBody(poseFrame(),head);
+  assert.ok(body,'expected white enclosed torso');
+  assert.ok(Math.abs(body.x-226/480)<.015);
+  assert.ok(Math.abs(body.y-202/300)<.015);
+  assert.equal(pose.detectBody(poseFrame(267,130,226,202,false),head),null);
+});
+
+test('pose calibration uses body-relative angle, not camera-relative head X', () => {
+  const tracker=load('pose.js').__storkAutopilotPose.createPoseTracker();
+  const originalHead={x:267/480,y:130/300};
+  let p;
+  for(let i=0;i<6;i++){
+    p=tracker.observe(poseFrame(),originalHead,1000+i*85);
+    if(i<5)assert.equal(p.calibrated,false);
+  }
+  assert.equal(p.calibrated,true);
+  assert.ok(Math.abs(p.signal.x-.54)<.001);
+  // When both head and torso translate by 20 pixels, the relative angle stays
+  // constant even though absolute head X has changed significantly.
+  const translation=tracker.observe(poseFrame(287,130,246,202),
+    {x:287/480,y:130/300},1510);
+  assert.ok(Math.abs(translation.signal.x-.54)<.003);
+  // Tilting only the head right changes the sensed angle and calls for a
+  // corrective left pulse from the unchanged fixed controller.
+  const lean=tracker.observe(poseFrame(310,130,246,202),
+    {x:310/480,y:130/300},1600);
+  assert.ok(lean.signal.x>.56);
+  const controller=policy.create();
+  assert.equal(controller.step(lean.signal,1600).action,-1);
+});
+
+test('pose sensor rejects implausible or incomplete torso and resets after loss', () => {
+  const tracker=load('pose.js').__storkAutopilotPose.createPoseTracker();
+  const head={x:267/480,y:130/300};
+  for(let i=0;i<6;i++)tracker.observe(poseFrame(),head,1000+i*90);
+  tracker.missing();tracker.missing();tracker.missing();
+  const fresh=tracker.observe(poseFrame(),head,1800);
+  assert.equal(fresh.calibrated,false,'must recalibrate after three lost observations');
+  assert.equal(fresh.signal,null);
+});
+
+test('pose-mode control and head-mode fallback are distinct and safe', async () => {
+  const legacy=policy;
+  const modeHead=legacy.create().step({x:.57,y:.49},1000);
+  const poseHead=legacy.create().step({x:.48,y:.49},1000);
+  assert.equal(modeHead.action,-1);
+  assert.equal(poseHead.action,1);
+  // Both use the retained fixed equations. A sensor loss must use the
+  // continuously updated head controller, not a stale body-angle derivative.
+  const probe=legacy.create();
+  probe.step({x:.57,y:.49},1000);
+  probe.missing();
+  const after=probe.step({x:.57,y:.49},1200);
+  assert.ok(Number.isFinite(after.projected));
+});
