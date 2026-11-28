@@ -37,64 +37,64 @@
     '#distanceM{width:100%;min-width:0;font:inherit;padding:5px;border-radius:5px;border:1px solid #6b819a}',
     '#scoreImage{width:100%;height:auto;background:white;border-radius:4px}',
     '</style>',
-    '<section><h3>황새 자동 걷기</h3>',
-    '<p id="status" role="status">준비</p>',
+    '<section><h3>Stork Autopilot</h3>',
+    '<p id="status" role="status">Ready</p>',
     '<p id="count"></p>',
-    '<p id="modeStatus">스트림 대기 · 머리 재검증</p>',
-    '<div class="row"><label><input id="autoSave" type="checkbox" checked> 기록 자동 저장</label></div>',
-    '<div class="row"><label for="maxRounds">연속 주행 판수</label>',
+    '<p id="modeStatus">Stream Wait + Head Recheck</p>',
+    '<div class="row"><label><input id="autoSave" type="checkbox" checked> Auto-save Results</label></div>',
+    '<div class="row"><label for="maxRounds">Rounds to Run</label>',
     '<input id="maxRounds" type="number" min="1" max="100" step="1" value="10" style="width:68px"></div>',
-    '<div class="row"><button id="single">한 판</button>',
-    '<button id="continuous">연속 주행</button><button id="stop">정지</button></div>',
+    '<div class="row"><button id="single">Single Run</button>',
+    '<button id="continuous">Continuous Run</button><button id="stop">Stop</button></div>',
     '<p id="saveStatus"></p><p id="storedSummary"></p>',
-    '<div class="row"><button id="exportRuns">전체 기록 저장</button></div>',
+    '<div class="row"><button id="exportRuns">Export All Records</button></div>',
     '<p id="logStatus" role="status"></p>',
     // Compatibility-only controls stay hidden; they cannot be activated from
     // the simplified user interface, preserving legacy diagnostics/test wiring.
     '<div id="legacyControls" hidden>',
     '<input id="saveImages" type="checkbox">',
-    '<details id="runLog"><summary>이전 기록 보기</summary>',
+    '<details id="runLog"><summary>Previous Results</summary>',
     '<p id="bestDistance"></p><select id="loggedRun"></select><p id="runResult"></p>',
     '<img id="scoreImage" alt="" hidden>',
     '<form id="distanceForm" hidden><label id="distanceLabel" for="distanceM"></label>',
-    '<input id="distanceM"><button id="saveDistance" type="submit">입력</button></form></details>',
-    '<details id="details"><summary>내부 진단</summary>',
+    '<input id="distanceM"><button id="saveDistance" type="submit">Input</button></form></details>',
+    '<details id="details"><summary>Internal Diagnostics</summary>',
     '<select id="controlMode">',
-    '<option value="' + defaultControlMode + '" selected>스트림 대기 · 머리 재검증</option>',
-    '<option value="crossing-stream-wait">스트림 대기</option>',
-    '<option value="head">머리 위치</option>',
-    '<option value="pose">몸통 기울기</option>',
-    '<option value="distance">선제 제동</option>',
-    '<option value="damped">중심 감쇠</option>',
-    '<option value="fast">실시간 관측</option>',
-    '<option value="synced">관측 보정</option>',
-    '<option value="recover">추적 복귀</option>',
-    '<option value="timed">펄스 보정</option>',
-    '<option value="crossing">급반전 제동</option>',
-    '<option value="crossing-deadline">긴 펄스 보정</option></select>',
-    '<button id="exportTrace">상세 CSV</button>',
-    '<label><input id="armEvidence" type="checkbox">프레임 보존</label>',
-    '<label><input id="armHeadDiagnostics" type="checkbox">미검출 상세</label>',
-    '<label><input id="armFocusTrace" type="checkbox">포커스 상세</label>',
-    '<button id="exportEvidence">프레임 ZIP</button>',
-    '<button id="exportFocusTrace">포커스 JSON</button>',
+    '<option value="' + defaultControlMode + '" selected>Stream Wait + Head Recheck</option>',
+    '<option value="crossing-stream-wait">Stream Wait</option>',
+    '<option value="head">Head Position</option>',
+    '<option value="pose">Body Lean</option>',
+    '<option value="distance">Early Braking</option>',
+    '<option value="damped">Center Damping</option>',
+    '<option value="fast">Live Observation</option>',
+    '<option value="synced">Capture Alignment</option>',
+    '<option value="recover">Tracking Recovery</option>',
+    '<option value="timed">Pulse Timing</option>',
+    '<option value="crossing">Crossing Brake</option>',
+    '<option value="crossing-deadline">Long Pulse Timing</option></select>',
+    '<button id="exportTrace">Detailed CSV</button>',
+    '<label><input id="armEvidence" type="checkbox">Frame Capture</label>',
+    '<label><input id="armHeadDiagnostics" type="checkbox">Detection Details</label>',
+    '<label><input id="armFocusTrace" type="checkbox">Focus Details</label>',
+    '<button id="exportEvidence">Frame ZIP</button>',
+    '<button id="exportFocusTrace">Focus JSON</button>',
     '<p id="focusStatus"></p><p id="evidenceStatus"></p><pre id="diagnostic"></pre>',
     '</details></div></section>'
   ].join('\n');
   document.documentElement.appendChild(root);
   const $ = id => panel.getElementById(id);
   const labels = {
-    player: 'WAFlash 재생 버튼', title: '게임 제목', ready: '출발 준비',
-    walking: '주행', over: '게임 오버', unknown: '화면 판정 대기'
+    player: 'WAFlash Play Button', title: 'Game Title', ready: 'Ready to Start',
+    walking: 'Walking', over: 'Game Over', unknown: 'Waiting for Screen'
   };
   const modeLabels = {
-    head: '머리 위치 기준', pose: '몸통 기울기 시험',
-    distance: '장거리 선제 제동 시험', damped: '장거리 중심 감쇠 시험',
-    fast: '장거리 실시간 관측 시험', synced: '장거리 관측 보정 시험',
-    recover: '장거리 추적 복귀 시험', timed: '장거리 펄스 보정 시험',
-    crossing: '장거리 급반전 제동 시험', 'crossing-deadline': '급반전 제동 · 긴 펄스 보정 시험',
-    'crossing-stream-wait': '스트림 대기',
-    'crossing-head-recheck': '스트림 대기 · 머리 재검증'
+    head: 'Head Position', pose: 'Body Lean (experimental)',
+    distance: 'Long-distance Early Braking (experimental)', damped: 'Long-distance Center Damping (experimental)',
+    fast: 'Long-distance Live Observation (experimental)', synced: 'Long-distance Capture Alignment (experimental)',
+    recover: 'Long-distance Tracking Recovery (experimental)', timed: 'Long-distance Pulse Timing (experimental)',
+    crossing: 'Long-distance Crossing Brake (experimental)', 'crossing-deadline': 'Crossing Brake + Long Pulse Timing (experimental)',
+    'crossing-stream-wait': 'Stream Wait',
+    'crossing-head-recheck': 'Stream Wait + Head Recheck'
   };
   const extendedStreamWait = mode => mode === 'crossing-stream-wait' || mode === 'crossing-head-recheck';
   const usesLongPulseDeadlines = mode => mode === 'crossing-deadline' || extendedStreamWait(mode);
@@ -114,7 +114,7 @@
   let recordedRuns = [];
   let pendingArchive = null;
   let logRequest = 0;
-  let status = '자동 시작 대기';
+  let status = 'Ready to Start';
   let layoutChange = 0;
   const changed = () => { layoutChange = Date.now(); };
   window.addEventListener('resize', changed);
@@ -124,7 +124,7 @@
 
   function render() {
     $('status').textContent = status;
-    $('count').textContent = '완료한 판 ' + (run?.completed || 0);
+    $('count').textContent = 'Completed rounds: ' + (run?.completed || 0);
     $('single').disabled = !!run?.active || exportingEvidence;
     $('continuous').disabled = $('single').disabled || $('armEvidence').checked || $('armHeadDiagnostics').checked ||
       $('armFocusTrace').checked;
@@ -133,11 +133,11 @@
     for (const id of ['autoSave', 'maxRounds']) $(id).disabled = !!run?.active;
     $('saveImages').disabled = !!run?.active || $('autoSave').checked === false;
     $('saveStatus').textContent = run?.active
-      ? (run.recordingOptions.save ? '기록 중' : '기록 없이 주행') +
-        ' · ' + run.completed + '/' + run.recordingOptions.targetRounds + '판'
-      : ($('autoSave').checked === false ? '자동 기록 꺼짐' : '자동 기록 켜짐');
+      ? (run.recordingOptions.save ? 'Recording' : 'Running without saving') +
+        ' · ' + run.completed + '/' + run.recordingOptions.targetRounds + ' rounds'
+      : ($('autoSave').checked === false ? 'Auto-save is off' : 'Auto-save is on');
     $('exportRuns').disabled = !!run?.active || !recordedRuns.length;
-    $('exportRuns').textContent = pendingArchive ? '파일 확인 후 기록 비우기' : '전체 기록 저장';
+    $('exportRuns').textContent = pendingArchive ? 'Confirm Download & Clear' : 'Export All Records';
     $('exportTrace').disabled = !!run?.active || !(run?.trace?.length);
     $('armEvidence').disabled = !!run?.active || exportingEvidence;
     $('armHeadDiagnostics').disabled = $('armEvidence').disabled;
@@ -151,20 +151,20 @@
     const head = run.head && [run.head.x, run.head.y].map(value => value.toFixed(3)).join(', ');
     const input = run.input;
     $('diagnostic').textContent = [
-      '화면 ' + labels[run.scene] + ' · 경계 ' + (bounds || '—'),
-      ...(bounds ? ['캔버스 ' + formatRect(run.geometry.canvasRect)] : []),
-      '머리 ' + (head || '—') + ' · 판 내 감지 ' + run.tracked,
-      '방식 ' + modeLabels[run.controlMode] +
-        ' · 실제 입력 ' + (run.activeSignal || '—'),
-      '몸통 ' + (run.pose?.body
+      'Screen ' + labels[run.scene] + ' · bounds ' + (bounds || '—'),
+      ...(bounds ? ['Canvas ' + formatRect(run.geometry.canvasRect)] : []),
+      'Head ' + (head || '—') + ' · detected ' + run.tracked,
+      'Mode ' + modeLabels[run.controlMode] +
+        ' · input ' + (run.activeSignal || '—'),
+      'Body ' + (run.pose?.body
         ? [run.pose.body.x, run.pose.body.y].map(v=>v.toFixed(3)).join(', ')
-        : '미감지') +
-        ' · 각도 ' + (Number.isFinite(run.pose?.angle) ? run.pose.angle.toFixed(3) : '—') +
-        ' · 기준각 ' + (Number.isFinite(run.pose?.reference) ? run.pose.reference.toFixed(3) : '—'),
-      '관측 데이터 ' + (run.trace?.length || 0) + '프레임' +
-        ' · 예측 지연 ' + (Number.isFinite(run.predictionLatencyMs)
+        : 'not detected') +
+        ' · angle ' + (Number.isFinite(run.pose?.angle) ? run.pose.angle.toFixed(3) : '—') +
+        ' · reference ' + (Number.isFinite(run.pose?.reference) ? run.pose.reference.toFixed(3) : '—'),
+      'Observed ' + (run.trace?.length || 0) + 'frames' +
+        ' · forecast latency ' + (Number.isFinite(run.predictionLatencyMs)
           ? run.predictionLatencyMs + 'ms' : '—'),
-      '마지막 입력 ' + (input ? input.label + ' · ' + input.ms + 'ms' : '—'),
+      'Last input ' + (input ? input.label + ' · ' + input.ms + 'ms' : '—'),
       ...run.events
     ].join('\n');
   }
@@ -191,10 +191,10 @@
   }
 
   const outcomeLabels = {
-    confirmed_game_over: '게임 오버 확인', in_progress: '주행 중', interrupted: '종료 확인 없이 연결 끊김',
-    focus_loss: '키보드 포커스 상실', tracking_failure: '추적 실패', scene_failure: '화면 판정 실패',
-    tab_inactive: '탭 비활성화', tab_closed_or_navigated: '탭 닫힘 또는 이동',
-    user_stop: '사용자 정지', session_stop: '세션 정지'
+    confirmed_game_over: 'Game over confirmed', in_progress: 'Walking', interrupted: 'Interrupted before game over',
+    focus_loss: 'Keyboard focus lost', tracking_failure: 'Tracking failure', scene_failure: 'Screen recognition failed',
+    tab_inactive: 'Tab inactive', tab_closed_or_navigated: 'Tab closed or navigated',
+    user_stop: 'User stopped', session_stop: 'Session stopped'
   };
 
   function showRun() {
@@ -204,12 +204,12 @@
     if (record?.evidence) scoreImage.src = record.evidence;
     else scoreImage.removeAttribute('src');
     $('runResult').textContent = record
-      ? outcomeLabels[record.endType] + ' · ' + (record.distanceM == null ? '거리 미확인' :
-        record.distanceM + ' m' + (record.distanceStatus === 'auto_verified' ? ' (자동 판독)' : ' (수동 확인)'))
-      : '저장된 판이 없습니다.';
+      ? outcomeLabels[record.endType] + ' · ' + (record.distanceM == null ? 'Distance not verified' :
+        record.distanceM + ' m' + (record.distanceStatus === 'auto_verified' ? ' (auto-read)' : ' (manually verified)'))
+      : 'No saved rounds.';
     $('distanceForm').hidden = !record?.distanceKind;
     $('distanceLabel').textContent = record?.distanceKind === 'partial'
-      ? '정지 직전 화면에서 확인한 거리 (m)' : '게임 오버 화면에서 확인한 거리 (m)';
+      ? 'Distance on screen before stop (m)' : 'Distance on game-over screen (m)';
     $('distanceM').value = record?.distanceM ?? '';
   }
 
@@ -218,7 +218,7 @@
     try {
       const reply = await chrome.runtime.sendMessage({ type: 'STORK_RUNS_LIST' });
       if (request !== logRequest) return;
-      if (!reply?.ok) throw new Error(reply?.message || '응답 없음');
+      if (!reply?.ok) throw new Error(reply?.message || 'No response');
       recordedRuns = reply.records;
       const select = $('loggedRun');
       const selected = preferNewest ? null : select.value;
@@ -226,7 +226,7 @@
         const option = document.createElement('option');
         option.value = record.runId;
         option.textContent = new Date(record.startedAt).toLocaleString('ko-KR') +
-          ' · ' + record.mode + ' · ' + record.round + '판';
+          ' · ' + record.mode + ' · ' + record.round + ' rounds';
         return option;
       });
       select.replaceChildren(...options);
@@ -237,13 +237,13 @@
         record.endedAt >= record.startedAt);
       const bestMs = valid.length
         ? Math.max(...valid.map(record => record.endedAt - record.startedAt)) : null;
-      $('storedSummary').textContent = recordedRuns.length + '판 보관' +
-        (bestMs === null ? '' : ' · 최장 ' + (bestMs / 1000).toFixed(1) + '초');
+      $('storedSummary').textContent = recordedRuns.length + ' saved rounds' +
+        (bestMs === null ? '' : ' · longest ' + (bestMs / 1000).toFixed(1) + 's');
       render();
       showRun();
       $('logStatus').textContent = '';
     } catch (error) {
-      if (request === logRequest) $('logStatus').textContent = '판 기록 읽기 실패 · ' + error.message;
+      if (request === logRequest) $('logStatus').textContent = 'Could not load run history · ' + error.message;
     }
   }
 
@@ -272,8 +272,8 @@
       s.evidence = s.evidenceBuffer.select();
       s.evidenceBuffer = null;
       $('evidenceStatus').textContent = s.evidence.entries.length
-        ? s.evidence.entries.length + '장 내보내기 가능 · 이 페이지의 메모리에 있음'
-        : '보존할 수 있는 게임 프레임이 없습니다.';
+        ? s.evidence.entries.length + ' images ready to export from tab memory'
+        : 'No game frames available for export.';
     }
     s.head = null;
     status = reason;
@@ -285,7 +285,7 @@
   function selectedMode() {
     const value = $('controlMode').value;
     const mode = Object.hasOwn(modeLabels, value) ? value : defaultControlMode;
-    $('modeStatus').textContent = '제어 방식 · ' + modeLabels[mode];
+    $('modeStatus').textContent = 'Control policy: ' + modeLabels[mode];
     return mode;
   }
 
@@ -328,11 +328,11 @@
       focus.checked = false;
       $('details').open = false;
     }
-    $('focusStatus').textContent = traceFocus ? '이번 한 판 포커스 이벤트 기록 중' : '';
-    $('evidenceStatus').textContent = s.evidenceBuffer ? '이번 한 판의 게임 프레임 보존 중' : '';
+    $('focusStatus').textContent = traceFocus ? 'Recording focus events for this round' : '';
+    $('evidenceStatus').textContent = s.evidenceBuffer ? 'Saving game frames for this round' : '';
     run = s;
     $('runLog').open = false;
-    status = '게임 화면 확인 중';
+    status = 'Checking game screen';
     render();
     const stage = vision.discoverStage();
     stage?.element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
@@ -340,9 +340,9 @@
     const startRequest = { type: 'STORK_START', id: s.id, recordingOptions };
     if (traceFocus) startRequest.focusDiagnostics = focusSnapshot();
     chrome.runtime.sendMessage(startRequest).then(reply => {
-      if (run === s && s.active && !reply?.ok) finish(s, '시작 실패 · ' + (reply?.message || '응답 없음'));
+      if (run === s && s.active && !reply?.ok) finish(s, 'Could not start · ' + (reply?.message || 'No response'));
     }).catch(error => {
-      if (run === s && s.active) finish(s, '시작 실패 · ' + error.message);
+      if (run === s && s.active) finish(s, 'Could not start · ' + error.message);
     });
     s.focusTraceReady = traceFocus;
   }
@@ -351,7 +351,7 @@
     const s = run;
     if (!s?.active || s.cancelled) return;
     s.cancelled = true;
-    status = '안전 정지 중';
+    status = 'Stopping safely';
     render();
     try {
       const request = { type: 'STORK_STOP', id: s.id, reason,
@@ -360,13 +360,13 @@
       await chrome.runtime.sendMessage(request);
       if (run === s && s.active) finish(s, reason);
     } catch (error) {
-      if (run === s && s.active) finish(s, '정지 요청 실패 · ' + error.message);
+      if (run === s && s.active) finish(s, 'Stop request failed · ' + error.message);
     }
   }
 
   $('single').addEventListener('click', () => begin(false));
   $('continuous').addEventListener('click', () => begin(true));
-  $('stop').addEventListener('click', () => { void stop('사용자 정지'); });
+  $('stop').addEventListener('click', () => { void stop('User stopped'); });
   $('controlMode').addEventListener('change', selectedMode);
   const preferenceKey = 'stork-run-preferences-v1';
   function storePreferences() {
@@ -397,30 +397,30 @@
     if (run?.active) return;
     try {
       const reply = await chrome.runtime.sendMessage({ type: 'STORK_FOCUS_TRACE', id: '' });
-      if (!reply?.ok) throw new Error(reply?.message || '응답 없음');
+      if (!reply?.ok) throw new Error(reply?.message || 'No response');
       if (!reply.trace) {
-        $('focusStatus').textContent = '이 탭의 포커스 기록이 없습니다.';
+        $('focusStatus').textContent = 'No focus history for this tab.';
         return;
       }
       const json = JSON.stringify(reply.trace, null, 2);
       downloadFile(new Blob([json], { type: 'application/json' }), 'waflash-focus-' + reply.trace.sessionId + '.json');
-      $('focusStatus').textContent = '포커스 기록 다운로드 요청 완료';
+      $('focusStatus').textContent = 'Focus history download requested';
     } catch (error) {
-      $('focusStatus').textContent = '포커스 기록 내보내기 실패 · ' + error.message;
+      $('focusStatus').textContent = 'Focus history export failed · ' + error.message;
     }
   });
   $('exportEvidence').addEventListener('click', async () => {
     const s = run;
     if (s?.active || !s?.evidence?.entries.length || exportingEvidence) return;
     exportingEvidence = true;
-    $('evidenceStatus').textContent = '게임 영역 추출 중';
+    $('evidenceStatus').textContent = 'Extracting game frames';
     render();
     try {
       const blob = await frameEvidence.archive(s.evidence, diagnostics.csv);
       downloadFile(blob, 'waflash-frame-evidence-' + s.id + '.zip');
-      $('evidenceStatus').textContent = '보존 프레임 ZIP 다운로드 요청 완료';
+      $('evidenceStatus').textContent = 'Saved frame ZIP download requested';
     } catch (error) {
-      $('evidenceStatus').textContent = '프레임 내보내기 실패 · ' + error.message;
+      $('evidenceStatus').textContent = 'Frame export failed · ' + error.message;
     } finally {
       exportingEvidence = false;
       render();
@@ -441,23 +441,23 @@
     try {
       if (pendingArchive) {
         const confirmed = typeof window.confirm === 'function' && window.confirm(
-          '다운로드 폴더에서 CSV 파일이 실제 저장됐는지 확인했습니까?\n' +
-          '확인한 ' + pendingArchive.length + '판만 Chrome 내부 기록에서 비웁니다.');
+          'Have you verified the CSV file was saved in your Downloads folder?\n' +
+          'Only the ' + pendingArchive.length + ' exported rounds will be cleared from Chrome storage.');
         if (!confirmed) return;
         const reply = await chrome.runtime.sendMessage({
           type: 'STORK_RUNS_CLEAR', snapshot: pendingArchive
         });
-        if (!reply?.ok) throw new Error(reply?.message || '기록 정리 실패');
+        if (!reply?.ok) throw new Error(reply?.message || 'Could not clear records');
         pendingArchive = null;
         await refreshRunLog();
-        $('logStatus').textContent = reply.cleared + '판 정리 완료 · 저장한 CSV는 그대로 유지';
+        $('logStatus').textContent = reply.cleared + ' rounds cleared; your downloaded CSV was not changed';
         return;
       }
       const reply = await chrome.runtime.sendMessage({ type: 'STORK_RUNS_LIST' });
-      if (!reply?.ok) throw new Error(reply?.message || '기록 조회 실패');
+      if (!reply?.ok) throw new Error(reply?.message || 'Could not load records');
       const records = reply.records;
       if (!records.length) {
-        $('logStatus').textContent = '저장할 판별 기록이 없습니다.';
+        $('logStatus').textContent = 'No records to export.';
         return;
       }
       const snapshot = records.map(record => ({
@@ -470,9 +470,9 @@
       pendingArchive = snapshot;
       recordedRuns = records;
       $('logStatus').textContent = records.length +
-        '판 다운로드 요청 · 파일을 확인한 뒤 같은 버튼으로 기록 비우기';
+        ' rounds: download requested. Check the CSV, then click again to clear.';
     } catch (error) {
-      $('logStatus').textContent = '기록 처리 실패 · ' + error.message;
+      $('logStatus').textContent = 'Record export failed · ' + error.message;
     } finally {
       render();
     }
@@ -485,10 +485,10 @@
       const reply = await chrome.runtime.sendMessage({
         type: 'STORK_RUNS_DISTANCE', runId: $('loggedRun').value, distance: $('distanceM').value
       });
-      if (!reply?.ok) throw new Error(reply?.message || '응답 없음');
+      if (!reply?.ok) throw new Error(reply?.message || 'No response');
       await refreshRunLog();
     } catch (error) {
-      $('logStatus').textContent = '거리 저장 실패 · ' + error.message;
+      $('logStatus').textContent = 'Could not save distance · ' + error.message;
     } finally {
       $('saveDistance').disabled = false;
     }
@@ -502,7 +502,7 @@
   window.addEventListener('focus', () => reportFocus('window.focus'));
   document.addEventListener('visibilitychange', () => {
     reportFocus('document.visibilitychange');
-    if (document.hidden) void stop('게임 탭 비활성화', 'document.visibilitychange');
+    if (document.hidden) void stop('Game tab inactive', 'document.visibilitychange');
   });
 
   function recordKey(event, phase) {
@@ -746,20 +746,20 @@
       else {
         const timeout = pending.name === 'player' ? 23000 : 4200;
         if (now - pending.started > timeout) {
-          return stopWith(labels[pending.screen] + ' 입력 후 화면 전환 미확인 · 안전 정지');
+          return stopWith(labels[pending.screen] + ' command did not change the screen - safe stop');
         }
-        return { status: labels[pending.screen] + ' 입력 후 화면 전환 확인 중' };
+        return { status: labels[pending.screen] + ' command sent - checking screen change' };
       }
     }
 
     if (screen === 'unknown') {
       if (now - s.lastKnownAt > (s.walking ? 4200 : 23000)) {
-        return stopWith('게임 화면을 확인하지 못함 · 안전 정지');
+        return stopWith('Game screen not recognized - safe stop');
       }
       // Hold the previous policy state, but invalidate velocity attribution
       // until a reliable observation arrives again.
       if (s.walking) markTrackingGap(s);
-      return { status: s.geometry ? '게임 화면 판정 대기' : '게임 영역이 화면에 들어오도록 스크롤하거나 확대 비율을 낮춰 주세요' };
+      return { status: s.geometry ? 'Game Waiting for Screen' : 'Scroll or zoom out until the game is fully visible' };
     }
     s.lastKnownAt = now;
     if (screen === 'walking') {
@@ -806,8 +806,8 @@
       if (!s.head) {
         s.missedHeads++;
         markTrackingGap(s);
-        if (now - s.lastHeadAt > 4200) return stopWith('황새 추적 소실 후 게임 오버 미확인 · 안전 정지');
-        return { status: '황새 추적 또는 게임 오버 확인 중' };
+        if (now - s.lastHeadAt > 4200) return stopWith('Head tracking lost without confirmed game over - safe stop');
+        return { status: 'Checking head tracking and game-over state' };
       }
       s.lastHeadAt = now;
       s.tracked++;
@@ -827,7 +827,7 @@
       if (!last && !verifiedRecovery) {
         s.controller.missing();
         s.poseController.missing();
-        return { status: '황새 자세 확인 중' };
+        return { status: 'Checking stork posture' };
       }
       // Keep the original head-X controller updated even while using the new
       // pose sensor, so a missing/invalid torso frame can switch back safely.
@@ -849,10 +849,10 @@
       const holdMs = verifiedRecovery ? Math.min(selected.holdMs, 32) : selected.holdMs;
       const timedPulse = usesTimedPulses(s.controlMode) && selected.action !== 0 &&
         (holdMs <= 35 || usesLongPulseDeadlines(s.controlMode));
-      const motionStatus = verifiedRecovery ? '추적 복귀 · 장거리 제어 중'
-        : s.controlMode === 'pose' ? '몸통 기울기 제어 중' : '장거리 제어 중';
+      const motionStatus = verifiedRecovery ? 'Tracking recovered - balancing'
+        : s.controlMode === 'pose' ? 'Body-lean control active' : 'Balancing';
       return { status: s.activeSignal === 'pose'
-        ? motionStatus : usePose ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected,
+        ? motionStatus : usePose ? 'Awaiting body validation - using head control' : 'Automatic left/right control', ...selected,
         holdMs, verifiedRecovery: verifiedRecovery || undefined, timedPulse: timedPulse || undefined,
         headRechecked: verifiedBody ? true : undefined,
         baselineForecast: base.projected, poseForecast: poseDecision?.projected };
@@ -860,31 +860,31 @@
 
     // The ready prompt appears before the game accepts the next Space press.
     if (s.sceneCount < 2 || (screen === 'ready' && now - s.sceneSince < 750)) {
-      return { status: labels[screen] + ' 확인 중' };
+      return { status: labels[screen] + ' - checking' };
     }
     if (screen === 'over') {
       if (s.walking) {
         s.walking = false;
         s.completed++;
-        if (!s.continuous) return stopWith('한 판 종료 · 완료 1회');
+        if (!s.continuous) return stopWith('Single round complete');
         if (s.completed >= s.recordingOptions.targetRounds) {
-          return stopWith('지정 판수 ' + s.completed + '판 완료 · 자동 정지');
+          return stopWith('Completed ' + s.completed + ' rounds - stopping automatically');
         }
       }
-      return { status: '게임 오버 · TRY AGAIN 클릭', ...command(s, 'retry', screen, now) };
+      return { status: 'Game over - clicking TRY AGAIN', ...command(s, 'retry', screen, now) };
     }
-    if (s.walking) return stopWith('주행 중 예상하지 못한 화면 전환 · 안전 정지');
+    if (s.walking) return stopWith('Unexpected screen while walking - safe stop');
     return screen === 'player'
-      ? { status: 'WAFlash 재생 버튼 클릭', ...command(s, 'player', screen, now) }
-      : { status: labels[screen] + ' · 스페이스바 입력', ...command(s, 'space', screen, now) };
+      ? { status: 'Clicking WAFlash Play', ...command(s, 'player', screen, now) }
+      : { status: labels[screen] + ' - pressing Space', ...command(s, 'space', screen, now) };
   }
 
   async function processFrame(s, message) {
-    if (document.hidden || s.cancelled) return stopWith('자동 주행 정지');
+    if (document.hidden || s.cancelled) return stopWith('Autopilot stopped');
     if (message.input) {
       s.input = message.input;
-      if (['WAFlash 재생', 'TRY AGAIN', 'Space'].includes(s.input.label)) {
-        note(s, s.input.label + ' 입력');
+      if (['WAFlash Play', 'TRY AGAIN', 'Space'].includes(s.input.label)) {
+        note(s, s.input.label + ' input');
       }
     }
 
@@ -901,7 +901,7 @@
           Math.max(layoutChange, s.focusRestoredAt) < capturedAt) screen = vision.scene(image);
     }
 
-    if (run !== s || !s.active || s.cancelled || document.hidden) return stopWith('자동 주행 정지');
+    if (run !== s || !s.active || s.cancelled || document.hidden) return stopWith('Autopilot stopped');
     s.geometry = current.geometry;
     const previous = { walking: s.walking, round: s.completed + 1, head: !!s.head, pose: !!s.pose?.signal };
     const pulse = takePulse(s, message.input);
@@ -910,7 +910,7 @@
     const atGame = document.activeElement === stage;
     if (s.headDiagnostics) s.headTrace = undefined;
     const restored = !atGame && previous.walking && screen === 'walking' && restoreCanvasFocus(s, stage, now);
-    const result = restored ? { status: '키보드 포커스 복귀 · 화면 재확인 중', focusState: 'restored' }
+    const result = restored ? { status: 'Keyboard focus restored - checking the screen', focusState: 'restored' }
       : observe(s, screen, image, now, message.observedAt ?? capturedAt, message.input || null);
     const decisionAt = Date.now();
     const lost = result.action && document.activeElement !== stage;
@@ -936,7 +936,7 @@
     if (result.status) status = result.status;
     render();
     if (lost) {
-      return stopWith('게임이 키보드 포커스를 잃음 · 안전 정지');
+      return stopWith('Game lost keyboard focus - safe stop');
     }
     if (result.action) {
       s.expectedKey = { t: capturedAt, target: stage,
@@ -951,7 +951,7 @@
     if (message.type === 'STORK_STOPPED') {
       finish(s, message.reason, message.input);
     } else if (message.type === 'STORK_LAYOUT') {
-      if (document.hidden || s.cancelled) sendResponse(stopWith('게임 탭 비활성화'));
+      if (document.hidden || s.cancelled) sendResponse(stopWith('Game tab inactive'));
       else {
         const { geometry, player } = layout();
         const stream = usesStream(s.controlMode) && s.walking
@@ -965,7 +965,7 @@
       sendResponse(authorize(s, message.command));
     } else if (message.type === 'STORK_FRAME') {
       processFrame(s, message).then(sendResponse).catch(error => {
-        sendResponse(stopWith('영상 처리 오류 · ' + error.message));
+        sendResponse(stopWith('Frame processing error · ' + error.message));
       });
       return true;
     }
