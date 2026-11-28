@@ -425,13 +425,13 @@ function contentHarness(options = {}) {
   };
 }
 
-test('a fresh panel starts continuous play with stream-wait and no armed diagnostics', async () => {
+test('a fresh panel uses the head-recheck policy and no armed diagnostics', async () => {
   const game = contentHarness({ panelDefault: true, bodyAvailable: true });
   assert.ok(!game.continuousDisabled());
   game.press('continuous');
   const first = await game.see('walking');
-  assert.equal(first.roundEvent.mode, 'crossing-stream-wait');
-  assert.equal(game.displayedMode(), '제어 방식 · 스트림 대기');
+  assert.equal(first.roundEvent.mode, 'crossing-head-recheck');
+  assert.equal(game.displayedMode(), '제어 방식 · 스트림 대기 · 머리 재검증');
   assert.equal(game.requests[0].focusDiagnostics, undefined);
   const { stream } = await game.layout();
   assert.equal(stream.alignTimes, true);
@@ -441,7 +441,7 @@ test('a fresh panel starts continuous play with stream-wait and no armed diagnos
 test('an invalid mode value falls back to the release policy', async () => {
   const game = contentHarness({ mode: 'invalid' });
   game.press('single');
-  assert.equal((await game.see('walking')).roundEvent.mode, 'crossing-stream-wait');
+  assert.equal((await game.see('walking')).roundEvent.mode, 'crossing-head-recheck');
 });
 
 test('page focus events are opt-in and precede the existing hidden-tab stop request', () => {
@@ -1202,7 +1202,7 @@ test('focus trace bounds storage and records sender occurrence separately from r
   assert.equal(persisted.events.at(-1).sequence, 134);
 });
 
-test('recording starts on walking and captures evidence only after confirmed game over', async () => {
+test('recording starts on walking and no longer captures a score image', async () => {
   const game = contentHarness();
   game.press('single');
   assert.equal((await game.see('ready')).roundEvent, undefined);
@@ -1213,7 +1213,8 @@ test('recording starts on walking and captures evidence only after confirmed gam
   const completed = await game.see('over');
   assert.equal(completed.stop, true);
   assert.equal(completed.roundEvent.type, 'game_over');
-  assert.match(completed.roundEvent.evidence, /^data:image\/png;base64,/);
+  assert.equal(completed.roundEvent.evidence, undefined);
+  assert.equal(completed.roundEvent.distanceM, undefined);
 });
 
 test('confirmed game over persists before continuous retry and a later focus loss stays separate', async () => {
