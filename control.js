@@ -84,6 +84,7 @@
       const deadzone=clamp(.036/Math.sqrt(gainFactor),.024,.06);
       const urgent=Math.abs(err)>.24 || Math.abs(projected)>.22;
       let logical=Math.abs(projected)>deadzone ? -sign(projected) : 0;
+      const requestedAction=inverse ? -logical : logical;
       let coast=false,cooldown=false;
       if(!urgent && sign(err)!==0 && sign(speed)===-sign(err) &&
          Math.abs(speed)>.085 && Math.abs(err)<.13 &&
@@ -100,7 +101,7 @@
         (20+Math.min(Math.abs(projected),.18)*245)*gainFactor,
         20,82));
       const result={controllerVersion:'v0.9.1',...estimate,action,holdMs,err,speed,forecast:projected,
-        projected,deadzone,stopping,latencyMs:Math.round(latencyS*1000),
+        projected,deadzone,stopping,urgent,requestedAction,latencyMs:Math.round(latencyS*1000),
         estimatedAcceleration:+measuredA.toFixed(3),coast,cooldown,
         observedDeltaV:deltaV,responseAlignment:aligned,responseSamples:state.responseN,
         meanSignedResponse:state.responseN?+state.signedResponse.toFixed(4):null,
@@ -155,12 +156,18 @@
       // threshold; it is not a measured confidence value.
       const result=core.step({
         t:capturedAt,x:head.x,y:head.y,stageLeft:0,stageWidth:1,
-        velocity,quality:3,observationGap,lastInput,settings
+        velocity,quality:3,observationGap,lastInput:observationGap ? null : lastInput,settings
       });
       observationGap=false;
       return result;
     }
-    function missing(){observationGap=true;}
+    function missing(){
+      // A reacquired point starts a new velocity baseline. A pulse that
+      // straddles the gap has no observed pre/post velocity pair.
+      last=null;
+      velocity=0;
+      observationGap=true;
+    }
     return {step,missing,summary:core.summary};
   }
   globalThis.__storkAutopilotCore={create,settings};

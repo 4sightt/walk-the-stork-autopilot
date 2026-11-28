@@ -28,3 +28,5 @@ jobs:
           node --check background.js
           node --check vision.js
           node --check pose.js
+          node --check diagnostics.js
+          node --check scripts/analyze-balance.js

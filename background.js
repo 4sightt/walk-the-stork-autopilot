@@ -43,19 +43,23 @@ function message(s, type, details = {}) {
 async function press(s, label, ms) {
   const key = keys[label];
   const keyDownAt = Date.now();
+  let keyDownAckAt;
+  let keyUpSentAt;
   try {
     await send(s, 'Input.dispatchKeyEvent', { ...key, type: 'rawKeyDown' });
+    keyDownAckAt = Date.now();
     await delay(s, ms);
   } finally {
+    keyUpSentAt = Date.now();
     await send(s, 'Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
   }
   const keyUpAt = Date.now();
   const actualMs = keyUpAt - keyDownAt;
   const action = label === 'ArrowLeft' ? -1 : label === 'ArrowRight' ? 1 : 0;
-  // A unique pulse ID and real key timestamps allow the unchanged
-  // controller to associate a response with one observation interval.
+  // Send and acknowledgement times bound delivery. The game tab can also
+  // report the matching trusted DOM events inside these intervals.
   return action ? {
-    id: ++s.pulseId, action, keyDownAt, keyUpAt, actualMs,
+    id: ++s.pulseId, action, keyDownAt, keyDownAckAt, keyUpSentAt, keyUpAt, actualMs,
     label, ms: actualMs
   } : { label, ms: actualMs };
 }
@@ -75,7 +79,7 @@ async function click(s, { x, y }, label) {
   return { label, ms: Date.now() - start };
 }
 
-async function execute(s, reply) {
+async function execute(s, reply, decisionT) {
   if (reply?.command) {
     const command = reply.command;
     const authorization = await message(s, 'STORK_AUTHORIZE', { command });
@@ -89,7 +93,8 @@ async function execute(s, reply) {
   }
   if (reply?.action === -1 || reply?.action === 1) {
     const holdMs = Math.min(82, Math.max(15, Number(reply.holdMs) || 25));
-    return press(s, reply.action === -1 ? 'ArrowLeft' : 'ArrowRight', holdMs);
+    const input = await press(s, reply.action === -1 ? 'ArrowLeft' : 'ArrowRight', holdMs);
+    return { ...input, decisionT };
   }
   return null;
 }
@@ -100,19 +105,18 @@ function close(s, reason) {
   s.closing = (async () => {
     await s.setup?.catch(() => {});
     // Each in-flight press or click attempts its matching release before detach.
-    await s.input?.catch(() => {});
+    const input = await s.input?.catch(() => null) || s.lastInput;
     if (s.attached) {
       s.attached = false;
       await chrome.debugger.detach(s.target).catch(() => {});
     }
     sessions.delete(s.target.tabId);
-    await message(s, 'STORK_STOPPED', { reason }).catch(() => {});
+    await message(s, 'STORK_STOPPED', { reason, input }).catch(() => {});
   })();
   return s.closing;
 }
 
 async function loop(s) {
-  let input = null;
   try {
     while (!s.abort.signal.aborted) {
       const layout = await message(s, 'STORK_LAYOUT');
@@ -123,26 +127,28 @@ async function loop(s) {
       }
       const capturedAt = Date.now();
       let frame;
+      let captureDoneAt;
       if (layout?.geometry && !layout.player) {
         const capture = await send(s, 'Page.captureScreenshot', {
           format: 'jpeg', quality: 85, fromSurface: true, captureBeyondViewport: false
         });
+        captureDoneAt = Date.now();
         frame = capture.data;
       }
       if (s.abort.signal.aborted) break;
       const reply = await message(s, 'STORK_FRAME', {
-        frame, capturedAt, geometry: layout?.geometry, input
+        frame, capturedAt, captureDoneAt, geometry: layout?.geometry, input: s.lastInput
       });
       if (s.abort.signal.aborted) break;
       if (reply?.stop) {
         await close(s, reply.reason);
         return;
       }
-      s.input = execute(s, reply);
-      input = await s.input;
+      s.input = execute(s, reply, capturedAt);
+      s.lastInput = await s.input;
       s.input = null;
       const elapsed = Date.now() - capturedAt;
-      await delay(s, Math.max(input ? 0 : 12, 45 - elapsed));
+      await delay(s, Math.max(s.lastInput ? 0 : 12, 45 - elapsed));
     }
   } catch (error) {
     await close(s, '캡처 또는 입력 실패 · ' + (error.message || error));

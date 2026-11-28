@@ -6,6 +6,7 @@
   const vision = globalThis.__storkAutopilotVision;
   const policy = globalThis.__storkAutopilotCore;
   const poseVision = globalThis.__storkAutopilotPose;
+  const diagnostics = globalThis.__storkAutopilotDiagnostics;
   const canvas = document.createElement('canvas');
   canvas.width = vision.width;
   canvas.height = vision.height;
@@ -92,7 +93,14 @@
     s.events.length = Math.min(s.events.length, 6);
   }
 
-  function finish(s, reason) {
+  function finish(s, reason, input) {
+    const pulse = takePulse(s, input);
+    if (s.walking || pulse.pulseId) {
+      appendTrace(s, {
+        run: s.completed + 1, t: Date.now(), mode: s.controlMode,
+        event: 'session-stop', screen: s.scene, stopReason: reason, ...pulse
+      });
+    }
     s.active = false;
     s.head = null;
     status = reason;
@@ -144,12 +152,7 @@
   $('details').addEventListener('toggle', render);
   $('exportTrace').addEventListener('click', () => {
     if (!run || run.active || !run.trace.length) return;
-    const columns = ['run','t','mode','signal','headX','headY','bodyX','bodyY',
-      'angle','reference','pseudoX','baselineForecast','poseForecast','latencyMs','action','holdMs'];
-    const rows = run.trace.map(frame =>
-      columns.map(key => Number.isFinite(frame[key]) ? frame[key] : (frame[key] ?? '')).join(','));
-    const csv = [columns.join(','), ...rows].join('\r\n') + '\r\n';
-    const url = URL.createObjectURL(new Blob(['\ufeff',csv], {type:'text/csv;charset=utf-8'}));
+    const url = URL.createObjectURL(new Blob([diagnostics.csv(run.trace)], {type:'text/csv;charset=utf-8'}));
     const a = document.createElement('a');
     a.href = url;
     a.download = 'waflash-controller-diagnostics.csv';
@@ -165,6 +168,61 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) void stop('게임 탭 비활성화');
   });
+
+  function recordKey(event, phase) {
+    const key = run?.expectedKey;
+    if (!key || !event.isTrusted || event.repeat || event.code !== key.code ||
+        event.target !== key.target) return;
+    // A duplicate makes delivery ambiguous. Only the armed arrow and its
+    // matching debugger interval can reach the export.
+    key[phase] = key[phase] === undefined ? performance.timeOrigin + event.timeStamp : null;
+  }
+
+  document.addEventListener('keydown', event => recordKey(event, 'down'), true);
+  document.addEventListener('keyup', event => recordKey(event, 'up'), true);
+
+  function takePulse(s, input) {
+    const events = s.expectedKey;
+    s.expectedKey = null;
+    if (!input?.id || input.id === s.tracePulseId) return {};
+    s.tracePulseId = input.id;
+    return diagnostics.pulseFields(input, events);
+  }
+
+  function appendTrace(s, row) {
+    s.trace.push(row);
+    if (s.trace.length > 2400) s.trace.shift();
+  }
+
+  function recordFrame(s, message, screen, decision, previous, pulse, decisionAt) {
+    const t = message.capturedAt;
+    const tracking = screen === 'unknown' ? 'scene-unknown'
+      : screen !== 'walking' ? undefined
+        : !s.head ? 'head-lost'
+          : previous.head ? 'tracked' : s.tracked === 1 ? 'warming-up' : 'reacquired';
+    const pose = screen === 'walking' ? s.pose : null;
+    if (!previous.walking) s.tracePoseSeen = false;
+    const poseTracking = s.controlMode !== 'pose' || screen !== 'walking' ? undefined
+      : pose?.signal ? (s.tracePoseSeen && !previous.pose ? 'reacquired' : 'tracked')
+        : pose ? 'calibrating' : s.tracePoseSeen ? 'lost' : 'unavailable';
+    if (pose?.signal) s.tracePoseSeen = true;
+    const frameIntervalMs = previous.walking ? t - s.traceFrameT : undefined;
+    s.traceFrameT = t;
+
+    appendTrace(s, {
+      run: previous.round, t, mode: s.controlMode, screen,
+      event: s.completed >= previous.round ? 'game-over' : previous.walking ? 'frame' : 'run-start',
+      tracking, poseTracking,
+      signal: decision.controllerVersion ? s.activeSignal : undefined,
+      headX: s.head?.x, headY: s.head?.y, headScore: s.head?.score,
+      bodyX: pose?.body?.x, bodyY: pose?.body?.y, poseScore: pose?.score,
+      angle: pose?.angle, reference: pose?.reference, pseudoX: pose?.signal?.x,
+      baselineForecast: decision.baselineForecast, poseForecast: decision.poseForecast,
+      captureDoneAt: message.captureDoneAt, decisionAt, frameIntervalMs,
+      ...pulse,
+      ...(decision.controllerVersion ? diagnostics.decisionFields(decision) : {})
+    });
+  }
 
   function layout() {
     const stage = vision.discoverStage();
@@ -324,17 +382,10 @@
         s.poseMissing++;
       }
       s.predictionLatencyMs=selected.latencyMs;
-      s.trace.push({
-        run:s.completed+1,t:capturedAt,mode:s.controlMode,signal:s.activeSignal,
-        headX:s.head.x,headY:s.head.y,bodyX:s.pose?.body?.x,bodyY:s.pose?.body?.y,
-        angle:s.pose?.angle,reference:s.pose?.reference,pseudoX:s.pose?.signal?.x,
-        baselineForecast:base.projected,poseForecast:poseDecision?.projected,
-        latencyMs:selected.latencyMs,action:selected.action,holdMs:selected.holdMs
-      });
-      if(s.trace.length>2400)s.trace.shift();
       return { status: s.activeSignal === 'pose'
         ? '몸통 기울기 제어 중' : s.controlMode==='pose'
-          ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected };
+          ? '몸통 검증 대기 · 기존 제어 유지' : '좌우 자동 제어 중', ...selected,
+        baselineForecast: base.projected, poseForecast: poseDecision?.projected };
     }
 
     // The ready prompt appears before the game accepts the next Space press.
@@ -377,11 +428,22 @@
 
     if (run !== s || !s.active || s.cancelled || document.hidden) return stopWith('자동 주행 정지');
     s.geometry = current.geometry;
+    const previous = { walking: s.walking, round: s.completed + 1, head: !!s.head, pose: !!s.pose?.signal };
+    const pulse = takePulse(s, message.input);
     const result = observe(s, screen, image, Date.now(), capturedAt, message.input || null);
+    const decisionAt = Date.now();
+    const focused = !result.action || document.activeElement === current.stage?.element;
+    if (previous.walking || s.walking) {
+      recordFrame(s, message, screen, result, previous, pulse, decisionAt);
+    }
     if (result.status) status = result.status;
     render();
-    if (result.action && document.activeElement !== current.stage.element) {
+    if (!focused) {
       return stopWith('게임이 키보드 포커스를 잃음 · 안전 정지');
+    }
+    if (result.action) {
+      s.expectedKey = { t: capturedAt, target: current.stage.element,
+        code: result.action < 0 ? 'ArrowLeft' : 'ArrowRight' };
     }
     return result;
   }
@@ -390,7 +452,7 @@
     const s = run;
     if (message.id !== s?.id || !s.active) return;
     if (message.type === 'STORK_STOPPED') {
-      finish(s, message.reason);
+      finish(s, message.reason, message.input);
     } else if (message.type === 'STORK_LAYOUT') {
       if (document.hidden || s.cancelled) sendResponse(stopWith('게임 탭 비활성화'));
       else {
