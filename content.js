@@ -122,8 +122,7 @@
 
   function render() {
     $('status').textContent = status;
-    $('count').textContent = '완료한 판 ' + (run?.completed || 0) +
-      (run?.active ? ' / ' + run.recordingOptions.targetRounds : '');
+    $('count').textContent = '완료한 판 ' + (run?.completed || 0);
     $('single').disabled = !!run?.active || exportingEvidence;
     $('continuous').disabled = $('single').disabled || $('armEvidence').checked || $('armHeadDiagnostics').checked ||
       $('armFocusTrace').checked;
