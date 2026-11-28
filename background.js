@@ -433,6 +433,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.type === 'STORK_STOP') {
     const s = sessions.get(tabId);
     const source = request.focusSource === 'document.visibilitychange' ? request.focusSource : 'stop-request';
+    if (s?.id === request.id && request.metrics && typeof request.metrics === 'object') {
+      s.latestMetrics = request.metrics;
+    }
     const stopped = s?.id === request.id ? close(s, request.reason || '사용자 정지', source) : Promise.resolve();
     stopped.then(() => sendResponse({ ok: true }));
     return true;
