@@ -1,0 +1,80 @@
+(() => {
+  'use strict';
+
+  const prefix = 'stork-run:';
+  const columns = [
+    'runId', 'sessionId', 'round', 'extensionVersion', 'controllerVersion', 'mode',
+    'startedAt', 'endedAt', 'endType', 'endReason', 'distanceM', 'distanceKind', 'distanceStatus',
+    'scoreScreen', 'bestDistanceM'
+  ];
+
+  function parseDistance(value) {
+    if (typeof value !== 'string' || !/^\d+(?:[.,]\d+)?$/.test(value.trim())) return null;
+    const distance = Number(value.trim().replace(',', '.'));
+    return Number.isFinite(distance) && distance <= Number.MAX_SAFE_INTEGER ? distance : null;
+  }
+
+  function stopType(reason) {
+    if (reason.startsWith('게임이 키보드 포커스를 잃음')) return 'focus_loss';
+    if (reason.startsWith('황새 추적 소실')) return 'tracking_failure';
+    if (reason.startsWith('게임 화면을 확인하지 못함') || reason.startsWith('주행 중 예상하지 못한 화면 전환')) {
+      return 'scene_failure';
+    }
+    if (reason.startsWith('게임 탭 비활성화')) return 'tab_inactive';
+    if (reason.startsWith('게임 탭 이동') || reason.startsWith('게임 탭 닫힘')) return 'tab_closed_or_navigated';
+    if (reason === '사용자 정지') return 'user_stop';
+    return 'session_stop';
+  }
+
+  function createStore(storage) {
+    const put = record => storage.set({ [prefix + record.runId]: record });
+
+    async function list(activeRunIds) {
+      const values = await storage.get(null);
+      return Object.entries(values)
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, record]) => record.endType === 'in_progress' && !activeRunIds.has(record.runId)
+          ? { ...record, endType: 'interrupted' } : record)
+        .sort((a, b) => a.startedAt - b.startedAt || a.runId.localeCompare(b.runId));
+    }
+
+    async function setDistance(runId, value) {
+      const distanceM = parseDistance(value);
+      if (distanceM === null) throw new Error('게임 화면에 표시된 거리 숫자를 입력해 주세요.');
+      const key = prefix + runId;
+      const record = (await storage.get(key))[key];
+      if (!record || !record.distanceKind) {
+        throw new Error('종료가 확인된 판의 거리를 저장할 수 있습니다.');
+      }
+      await put({ ...record, distanceM, distanceStatus: 'manual_verified' });
+    }
+
+    return { put, list, setDistance };
+  }
+
+  function withVerifiedDistance(best, record) {
+    return record.distanceKind === 'final' && record.distanceStatus === 'manual_verified' &&
+      Number.isFinite(record.distanceM) ? Math.max(best ?? 0, record.distanceM) : best;
+  }
+
+  function bestDistance(records) {
+    return records.reduce(withVerifiedDistance, null);
+  }
+
+  function csv(records) {
+    let bestDistanceM = null;
+    return '\ufeff' + [columns.join(','), ...records.map(record => {
+      bestDistanceM = withVerifiedDistance(bestDistanceM, record);
+      const row = { ...record, bestDistanceM };
+      for (const key of ['startedAt', 'endedAt']) {
+        if (row[key] != null) row[key] = new Date(row[key]).toISOString();
+      }
+      return columns.map(key => {
+        const value = String(row[key] ?? '');
+        return /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+      }).join(',');
+    })].join('\r\n') + '\r\n';
+  }
+
+  globalThis.__storkAutopilotRunLog = { createStore, csv, stopType, bestDistance };
+})();
