@@ -242,14 +242,18 @@ async function captureFrame(s, layout) {
 async function writeRound(s, record) {
   s.round = record;
   s.roundSaved = false;
+  if (s.persistRuns === false) {
+    // Session state is still required for retries and safe stopping;
+    // disabling automatic records never disables the controller.
+    s.roundSaved = true;
+    return;
+  }
   try {
-    await runStore().put(record);
+    s.round = await runStore().put(record);
   } catch (error) {
     if (!record.evidence) throw error;
-    // Retain the result even if storage cannot accept the preview.
     const { evidence, ...withoutPreview } = record;
-    s.round = { ...withoutPreview, scoreScreen: 'unavailable' };
-    await runStore().put(s.round);
+    s.round = await runStore().put({ ...withoutPreview, scoreScreen: 'unavailable' });
   }
   s.roundSaved = true;
 }
@@ -261,13 +265,23 @@ async function recordRound(s, event) {
       runId: s.id + ':' + event.round, sessionId: s.id, round: event.round,
       extensionVersion: chrome.runtime.getManifest().version, controllerVersion: event.controllerVersion,
       mode: event.mode, startedAt: event.at, endedAt: null, endType: 'in_progress',
-      distanceM: null, distanceStatus: 'unverified', scoreScreen: 'unavailable'
+      distanceM: null, distanceStatus: 'unverified', scoreScreen: 'unavailable',
+      recordingConfig: { targetRounds: s.targetRounds, saveImages: s.saveImages }
     });
   } else if (event.type === 'game_over' && s.round?.endType === 'in_progress') {
     await writeRound(s, {
       ...s.round, endedAt: event.at, endType: 'confirmed_game_over',
-      distanceKind: 'final',
-      scoreScreen: event.evidence ? 'captured' : 'unavailable', evidence: event.evidence
+      distanceKind: 'final', distanceM: Number.isInteger(event.distanceM) &&
+        event.distanceM >= 0 && event.distanceM <= 100000 &&
+        event.distanceStatus === 'auto_verified' ? event.distanceM : null,
+      distanceStatus: Number.isInteger(event.distanceM) &&
+        event.distanceM >= 0 && event.distanceM <= 100000 &&
+        event.distanceStatus === 'auto_verified' ? 'auto_verified' : 'unverified',
+      scoreReadStatus: event.distanceStatus === 'auto_verified' ? 'two-frame-match' : 'unreadable',
+      metrics: event.metrics,
+      scoreScreen: event.evidence ? 'captured' : 'unavailable',
+      evidence: event.evidence && (s.saveImages || event.distanceStatus !== 'auto_verified')
+        ? event.evidence : undefined
     });
   }
 }
@@ -296,7 +310,8 @@ function close(s, reason, source = 'session') {
       if (s.round?.endType === 'in_progress') {
         await writeRound(s, {
           ...s.round, endedAt: Math.max(s.round.startedAt, stoppedAt),
-          endType: runLog.stopType(reason), endReason: reason, distanceKind: 'partial'
+          endType: runLog.stopType(reason), endReason: reason, distanceKind: 'partial',
+          metrics: s.latestMetrics ?? s.round.metrics
         });
       } else if (s.round && !s.roundSaved) {
         await writeRound(s, s.round);
@@ -353,9 +368,16 @@ async function loop(s) {
   }
 }
 
-async function start(tabId, id, focusDiagnostics) {
+async function start(tabId, id, focusDiagnostics, recordingOptions) {
   if (sessions.has(tabId)) return { ok: false, message: '이전 자동 주행이 종료되는 중' };
-  const s = { id, target: { tabId }, abort: new AbortController(), attached: false, pulseId: 0 };
+  const s = {
+    id, target: { tabId }, abort: new AbortController(), attached: false, pulseId: 0,
+    persistRuns: recordingOptions?.save !== false,
+    saveImages: recordingOptions?.saveImages === true,
+    targetRounds: Number.isInteger(recordingOptions?.targetRounds) &&
+      recordingOptions.targetRounds >= 1 && recordingOptions.targetRounds <= 100
+      ? recordingOptions.targetRounds : 10
+  };
   if (focusDiagnostics) {
     focusTrace ??= globalThis.__storkAutopilotFocusTrace.create(chrome.storage.local);
     s.focusDiagnostics = true;
@@ -405,7 +427,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
   if (request.type === 'STORK_START') {
-    start(tabId, request.id, request.focusDiagnostics).then(sendResponse);
+    start(tabId, request.id, request.focusDiagnostics, request.recordingOptions).then(sendResponse);
     return true;
   }
   if (request.type === 'STORK_STOP') {
