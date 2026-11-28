@@ -1652,8 +1652,10 @@ test('the single visible archive control downloads time-based records then clear
   };
   const game = contentHarness({ records: [completed], confirmArchive: true, panelDefault: true });
   const csv = await game.saveBatch();
+  assert.ok(typeof csv === 'string', 'download missing: ' + game.saveStatus() +
+    ' requests=' + JSON.stringify(game.requests));
   assert.match(csv, /durationSec/);
-  assert.match(csv, /80\\.2/);
+  assert.match(csv, /80\.2/);
   assert.match(csv, /headMisses/);
   assert.match(game.saveLabel(), /기록 비우기/);
   assert.equal(game.batchRecords().length, 1);
