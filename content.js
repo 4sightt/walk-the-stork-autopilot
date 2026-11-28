@@ -374,19 +374,17 @@
     if (chrome.storage?.local) void chrome.storage.local.set({
       [preferenceKey]: {
         autoSave: $('autoSave').checked !== false,
-        saveImages: $('saveImages').checked === true,
         maxRounds: Math.max(1, Math.min(100, Number($('maxRounds').value) || 10))
       }
     }).catch(() => {});
   }
-  for (const id of ['autoSave', 'saveImages', 'maxRounds']) {
+  for (const id of ['autoSave', 'maxRounds']) {
     $(id).addEventListener('change', storePreferences);
   }
   if (chrome.storage?.local) void chrome.storage.local.get(preferenceKey).then(values => {
     const saved = values?.[preferenceKey];
     if (!saved || run?.active) return;
     $('autoSave').checked = saved.autoSave !== false;
-    $('saveImages').checked = saved.saveImages === true;
     $('maxRounds').value = String(Number.isInteger(saved.maxRounds) &&
       saved.maxRounds >= 1 && saved.maxRounds <= 100 ? saved.maxRounds : 10);
     render();
@@ -622,20 +620,6 @@
       return ctx.getImageData(0, 0, canvas.width, canvas.height);
     } finally {
       bitmap.close();
-    }
-  }
-
-  function captureScore(image) {
-    // Keep only the game-over header, including the distance and retry labels.
-    // The playfield and the rest of the browser are outside the saved preview.
-    try {
-      const preview = document.createElement('canvas');
-      preview.width = 294;
-      preview.height = 66;
-      preview.getContext('2d').putImageData(image, -110, -17);
-      return preview.toDataURL('image/png');
-    } catch {
-      return undefined;
     }
   }
 
@@ -919,15 +903,6 @@
     if (run !== s || !s.active || s.cancelled || document.hidden) return stopWith('자동 주행 정지');
     s.geometry = current.geometry;
     const previous = { walking: s.walking, round: s.completed + 1, head: !!s.head, pose: !!s.pose?.signal };
-    if (previous.walking && screen === 'over') {
-      const read = scoreReader?.read(image);
-      if (read && read.distanceM === s.scoreReading?.distanceM) {
-        s.scoreRepeat++;
-      } else {
-        s.scoreReading = read || null;
-        s.scoreRepeat = read ? 1 : 0;
-      }
-    }
     const pulse = takePulse(s, message.input);
     const now = Date.now();
     const stage = current.stage?.element;
@@ -954,10 +929,7 @@
       };
     } else if (s.completed >= previous.round) {
       roundEvent = {
-        type: 'game_over', at: capturedAt, evidence: captureScore(image),
-        distanceM: s.scoreRepeat >= 2 ? s.scoreReading?.distanceM : null,
-        distanceStatus: s.scoreRepeat >= 2 ? 'auto_verified' : 'unverified',
-        metrics: s.metrics?.summary()
+        type: 'game_over', at: capturedAt, metrics: s.metrics?.summary()
       };
     }
     if (result.status) status = result.status;
