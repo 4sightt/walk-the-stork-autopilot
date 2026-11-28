@@ -195,7 +195,7 @@ test('elapsed seconds drive a one-file export and a confirmed snapshot clears on
   const exported = records.csv(archived);
   assert.match(exported, /durationSec/);
   assert.match(exported, /walking_to_confirmed_over/);
-  assert.match(exported, /75\\.4/);
+  assert.match(exported, /75\.4/);
   assert.match(exported, /headRejectStagesJson/);
   assert.match(exported, /partial_or_interrupted/);
   const snapshot = archived.map(record => ({
