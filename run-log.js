@@ -4,7 +4,8 @@
   const prefix = 'stork-run:';
   const columns = [
     'runId', 'sessionId', 'round', 'extensionVersion', 'controllerVersion', 'mode',
-    'startedAt', 'endedAt', 'endType', 'endReason', 'distanceM', 'distanceKind', 'distanceStatus',
+    'startedAt', 'endedAt', 'durationSec', 'durationBasis',
+    'endType', 'endReason', 'distanceM', 'distanceKind', 'distanceStatus',
     'scoreScreen', 'bestDistanceM', 'scoreReadStatus', 'frames', 'headMisses',
     'headReacquires', 'bodyMisses', 'reversalsBlocked', 'velocityJumps', 'headRechecks',
     'pulseCount', 'measuredPulses', 'overshoot10ms', 'maxGapMs', 'decisionGapP90Ms',
@@ -77,7 +78,35 @@
       await put({ ...record, distanceM, distanceStatus: 'manual_verified' });
     }
 
-    return { put, list, setDistance };
+    // Only records exactly matching the exported snapshot may be removed.
+    // A newly started, resumed or modified round cannot be cleared accidentally.
+    async function clearArchived(snapshot, activeRunIds = new Set()) {
+      if (!Array.isArray(snapshot) || !snapshot.length || snapshot.length > maxRounds) {
+        throw new Error('확인된 저장 대상이 없습니다.');
+      }
+      const keys = [];
+      const seen = new Set();
+      for (const item of snapshot) {
+        if (typeof item?.runId !== 'string' || seen.has(item.runId) ||
+            !Number.isFinite(item.startedAt) ||
+            !Number.isFinite(item.endedAt) || item.endType === 'in_progress' ||
+            activeRunIds.has(item.runId)) {
+          throw new Error('주행 중이거나 변경된 기록은 비울 수 없습니다.');
+        }
+        seen.add(item.runId);
+        const key = prefix + item.runId;
+        const record = (await storage.get(key))[key];
+        if (!record || record.startedAt !== item.startedAt ||
+            record.endedAt !== item.endedAt || record.endType !== item.endType) {
+          throw new Error('파일 저장 이후 기록이 변경되었습니다. 다시 내려받아 주세요.');
+        }
+        keys.push(key);
+      }
+      await storage.remove(keys);
+      return { cleared: keys.length };
+    }
+
+    return { put, list, setDistance, clearArchived };
   }
 
   function withVerifiedDistance(best, record) {
@@ -94,7 +123,14 @@
     let bestDistanceM = null;
     return '\ufeff' + [columns.join(','), ...records.map(record => {
       bestDistanceM = withVerifiedDistance(bestDistanceM, record);
-      const row = { ...record, ...(record.metrics || {}), bestDistanceM,
+      const elapsed = Number.isFinite(record.startedAt) && Number.isFinite(record.endedAt) &&
+        record.endedAt >= record.startedAt
+        ? Math.round((record.endedAt - record.startedAt) / 100) / 10 : null;
+      const row = { ...record, ...(record.metrics || {}),
+        durationSec: elapsed,
+        durationBasis: record.endType === 'confirmed_game_over'
+          ? 'walking_to_confirmed_over' : 'partial_or_interrupted',
+        bestDistanceM,
         tailJson: Array.isArray(record.metrics?.tail) ? JSON.stringify(record.metrics.tail) : '',
         headRejectStagesJson: record.metrics?.headRejectStages
           ? JSON.stringify(record.metrics.headRejectStages) : '',
