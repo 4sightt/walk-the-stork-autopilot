@@ -195,7 +195,7 @@
     return null;
   }
 
-  function observe(s, screen, image, now, capturedAt) {
+  function observe(s, screen, image, now, capturedAt, lastInput) {
     const previous = s.scene;
     if (screen === previous) s.sceneCount++;
     else {
@@ -226,7 +226,9 @@
       if (now - s.lastKnownAt > (s.walking ? 4200 : 23000)) {
         return stopWith('게임 화면을 확인하지 못함 · 안전 정지');
       }
-      if (s.walking) s.controller = policy.create();
+      // Hold the previous policy state, but invalidate velocity attribution
+      // until a reliable observation arrives again.
+      if (s.walking) s.controller.missing();
       return { status: s.geometry ? '게임 화면 판정 대기' : '게임 영역이 화면에 들어오도록 스크롤하거나 확대 비율을 낮춰 주세요' };
     }
     s.lastKnownAt = now;
@@ -240,14 +242,17 @@
       const last = s.head;
       s.head = tracker.find(image, last);
       if (!s.head) {
-        s.controller = policy.create();
+        s.controller.missing();
         if (now - s.lastHeadAt > 4200) return stopWith('황새 추적 소실 후 게임 오버 미확인 · 안전 정지');
         return { status: '황새 추적 또는 게임 오버 확인 중' };
       }
       s.lastHeadAt = now;
       s.tracked++;
-      if (!last) return { status: '황새 자세 확인 중' };
-      return { status: '좌우 자동 제어 중', ...s.controller.step(s.head, capturedAt) };
+      if (!last) {
+        s.controller.missing();
+        return { status: '황새 자세 확인 중' };
+      }
+      return { status: '좌우 자동 제어 중', ...s.controller.step(s.head, capturedAt, lastInput) };
     }
 
     // The ready prompt appears before the game accepts the next Space press.
@@ -290,7 +295,7 @@
 
     if (run !== s || !s.active || s.cancelled || document.hidden) return stopWith('자동 주행 정지');
     s.geometry = current.geometry;
-    const result = observe(s, screen, image, Date.now(), capturedAt);
+    const result = observe(s, screen, image, Date.now(), capturedAt, message.input || null);
     if (result.status) status = result.status;
     render();
     if (result.action && document.activeElement !== current.stage.element) {
