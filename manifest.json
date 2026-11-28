@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.3.2",
-  "description": "WAFlash screen-based stork controller with fixed balance policy and automatic retry.",
+  "version": "0.3.3",
+  "description": "WAFlash autoplay with fixed balance policy and optional body-angle tracking.",
   "permissions": [
     "debugger"
   ],
@@ -20,6 +20,7 @@
       "js": [
         "vision.js",
         "control.js",
+        "pose.js",
         "content.js"
       ],
       "run_at": "document_idle"
