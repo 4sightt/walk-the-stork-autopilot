@@ -208,7 +208,7 @@ test('elapsed seconds drive a one-file export and a confirmed snapshot clears on
   });
   const result = await store.clearArchived(snapshot);
   assert.equal(result.cleared, 2);
-  assert.deepEqual((await store.list(new Set())).map(record => record.runId), ['new:3']);
+  assert.deepEqual(Array.from(await store.list(new Set()), record => record.runId), ['new:3']);
 });
 
 test('archived records survive cancellation, active sessions and post-export edits', async () => {
