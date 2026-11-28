@@ -21,6 +21,12 @@ To update an unpacked installation, replace its files, click **Reload** on its c
 
 Keep the game tab active and the canvas in view. If the panel reports that the game area is partly outside the viewport, scroll to it or zoom out. Switching tabs stops the session. An ambiguous screen or lost track suspends input, and the extension stops if it cannot confirm a valid transition.
 
+## Balance policy
+
+This build uses a fixed balance-control preset: **gain 8, damping 1.1, target center 0.595, input inversion off**. The controller includes velocity estimation, braking-distance prediction, input-response attribution, short reversal suppression and neutral coasting. The game screen coordinates are normalized before they enter the policy.
+
+The target center and input response have **not been calibrated against WAFlash distance outcomes**. Automated start/retry is independent from long-run balance performance.
+
 ## Tests
 
 Run `node --test` from the repository root. The tests use synthetic pixels and mocked Chrome messaging for screen classification, tracking, input sequencing, and stop behavior.
