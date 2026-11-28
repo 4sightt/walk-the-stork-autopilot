@@ -143,7 +143,7 @@ test('focus event summary is bounded, independent of optional focus JSON export'
   };
   const backgroundSource = readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
   vm.runInNewContext(backgroundSource +
-    '\\nglobalThis.__focusTest = { collectFocus, withFocusSummary };', scope);
+    '\nglobalThis.__focusTest = { collectFocus, withFocusSummary };', scope);
   const { collectFocus, withFocusSummary } = scope.__focusTest;
   const focusSummary = {
     focusBlurs: 0, focusGains: 0, visibilityHidden: 0, tabSwitches: 0,
