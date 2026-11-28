@@ -34,7 +34,8 @@
     '<p id="status" role="status">자동 시작 대기</p><p id="count"></p>',
     '<div class="row"><label for="policy">균형 정책</label><select id="policy">',
     '<option value="predictive" selected>예측·제동 후보</option>',
-    '<option value="baseline">기준 0.3</option></select></div>',
+    '<option value="baseline">기준 0.3</option>',
+    '<option value="abba20">A/B 20회 자동 비교</option></select></div>',
     '<p id="metrics-summary"></p>',
     '<div class="row"><button id="runsCsv">주행 요약 CSV</button>',
     '<button id="framesCsv">프레임 CSV</button></div>',
@@ -84,7 +85,7 @@
       '화면 ' + labels[run.scene] + ' · 경계 ' + (bounds || '—'),
       ...(bounds ? ['캔버스 ' + formatRect(run.geometry.canvasRect)] : []),
       '머리 ' + (head || '—') + ' · 판 내 감지 ' + run.tracked,
-      '제어 정책 ' + run.policyMode + ' · 예측 ' +
+      '제어 정책 ' + (run.activePolicy || run.policyMode) + ' · 예측 ' +
         (run.decision?.projected?.toFixed(4) ?? '—') + ' · 속도 ' +
         (run.decision?.speed?.toFixed(4) ?? '—'),
       '마지막 입력 ' + (input ? input.label + ' · ' + input.ms + 'ms' : '—'),
@@ -114,7 +115,9 @@
       id: crypto.randomUUID(), active: true, cancelled: false, continuous,
       policyMode: selected, scene: 'unknown',
       sceneCount: 0, sceneSince: 0, completed: 0, tracked: 0, head: null, geometry: null, input: null,
-      controller: policy.create(selected), walking: false, pending: null, authorized: null,
+      controller: policy.create(selected === 'abba20' ? 'baseline' : selected),
+      activePolicy: selected === 'abba20' ? 'baseline' : selected,
+      walking: false, pending: null, authorized: null,
       decision: null, missingFrames: 0,
       lastHeadAt: 0, lastKnownAt: Date.now(), events: []
     };
@@ -268,9 +271,11 @@
         s.walking = true;
         s.tracked = 0;
         s.lastHeadAt = now;
-        s.controller = policy.create(s.policyMode);
+        s.activePolicy = s.policyMode === 'abba20'
+          ? policy.assignedMode(s.completed) : s.policyMode;
+        s.controller = policy.create(s.activePolicy);
         s.missingFrames = 0;
-        metrics?.beginRun(s.policyMode, capturedAt);
+        metrics?.beginRun(s.activePolicy, capturedAt);
       }
       const last = s.head;
       s.head = tracker.find(image, last);
@@ -302,6 +307,8 @@
         metrics?.finishRun('gameover', capturedAt);
         s.walking = false;
         s.completed++;
+        if (s.policyMode === 'abba20' && s.completed === 20)
+          return stopWith('A/B 20회 완료 · CSV를 내려받아 비교');
         if (!s.continuous) return stopWith('한 판 종료 · 완료 1회');
       }
       return { status: '게임 오버 · TRY AGAIN 클릭', ...command(s, 'retry', screen, now) };
