@@ -473,14 +473,45 @@ test('pose calibration uses body-relative angle, not camera-relative head X', ()
   assert.equal(controller.step(lean.signal,1600).action,-1);
 });
 
-test('pose sensor rejects implausible or incomplete torso and resets after loss', () => {
+test('pose tracking loss preserves the initial neutral reference until a new run', () => {
   const tracker=load('pose.js').__storkAutopilotPose.createPoseTracker();
   const head={x:267/480,y:130/300};
-  for(let i=0;i<6;i++)tracker.observe(poseFrame(),head,1000+i*90);
+  let initial;
+  for(let i=0;i<6;i++)initial=tracker.observe(poseFrame(),head,1000+i*90);
+  assert.equal(initial.calibrated,true);
+  const reference=initial.reference;
   tracker.missing();tracker.missing();tracker.missing();
-  const fresh=tracker.observe(poseFrame(),head,1800);
-  assert.equal(fresh.calibrated,false,'must recalibrate after three lost observations');
-  assert.equal(fresh.signal,null);
+  // A different head angle after reacquisition must produce a correction,
+  // not silently become the new target orientation.
+  const shiftedHead={x:310/480,y:130/300};
+  const fresh=tracker.observe(poseFrame(310,130,226,202),shiftedHead,1800);
+  assert.equal(fresh.calibrated,true);
+  assert.equal(fresh.reference,reference);
+  assert.ok(fresh.signal.x>0.57);
+  // A large timestamp gap cannot reset neutral pose either.
+  const delayed=tracker.observe(poseFrame(310,130,226,202),shiftedHead,2500);
+  assert.equal(delayed.reference,reference);
+  // A new game explicitly resets the target to allow a new ready-pose fit.
+  tracker.reset();
+  const newRun=tracker.observe(poseFrame(),head,3000);
+  assert.equal(newRun.calibrated,false);
+  assert.equal(newRun.signal,null);
+});
+
+test('pose calibration restarts after incomplete startup observations', () => {
+  const tracker=load('pose.js').__storkAutopilotPose.createPoseTracker();
+  const head={x:267/480,y:130/300};
+  for(let i=0;i<3;i++)assert.equal(
+    tracker.observe(poseFrame(),head,1000+i*80).calibrated,false
+  );
+  tracker.missing();tracker.missing();tracker.missing();
+  let result;
+  for(let i=0;i<5;i++){
+    result=tracker.observe(poseFrame(),head,1600+i*80);
+    assert.equal(result.calibrated,false);
+  }
+  result=tracker.observe(poseFrame(),head,2000);
+  assert.equal(result.calibrated,true);
 });
 
 test('pose-mode control and head-mode fallback are distinct and safe', async () => {
