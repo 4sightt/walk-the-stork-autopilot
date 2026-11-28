@@ -34,6 +34,53 @@ async function pulse(s,action,ms){
   await sleep(8);
   return {id:++s.pulseId,action,keyDownAt,keyUpAt,actualMs:keyUpAt-keyDownAt};
 }
+// Only the game frame receives mouse input, and only for a verified restart.
+async function mouseClick(tabId,x,y){
+  if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>10000||y>10000)
+    throw new Error('Invalid game click coordinates');
+  await chrome.debugger.sendCommand(target(tabId),'Input.dispatchMouseEvent',{
+    type:'mousePressed',x,y,button:'left',clickCount:1
+  });
+  await sleep(45);
+  await chrome.debugger.sendCommand(target(tabId),'Input.dispatchMouseEvent',{
+    type:'mouseReleased',x,y,button:'left',clickCount:1
+  });
+}
+async function spaceKey(tabId){
+  await chrome.debugger.sendCommand(target(tabId),'Input.dispatchKeyEvent',{
+    type:'keyDown',key:' ',code:'Space',text:' ',unmodifiedText:' ',
+    windowsVirtualKeyCode:32,nativeVirtualKeyCode:32,modifiers:0
+  });
+  await sleep(85);
+  await chrome.debugger.sendCommand(target(tabId),'Input.dispatchKeyEvent',{
+    type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32,
+    nativeVirtualKeyCode:32,modifiers:0
+  });
+}
+async function handleCommand(s,reply){
+  if(reply.command==='tryAgain'){
+    const rect=reply.stage;
+    const x=reply.clickX,y=reply.clickY;
+    // The click must be in the upper, right-hand TRY AGAIN row—not QUIT.
+    if(!rect||!Number.isFinite(rect.width)||!Number.isFinite(rect.height)||
+       rect.width<300||rect.height<200||
+       Math.abs(x-(rect.left+rect.width*.706))>rect.width*.028||
+       Math.abs(y-(rect.top+rect.height*.157))>rect.height*.03)
+      throw new Error('Rejected unsafe retry target');
+    await mouseClick(s.tabId,x,y);
+  }else if(reply.command==='space'){
+    if(reply.focus){
+      const rect=reply.stage;
+      const x=reply.clickX,y=reply.clickY;
+      if(!rect||Math.abs(x-(rect.left+rect.width*.5))>rect.width*.04||
+         Math.abs(y-(rect.top+rect.height*.5))>rect.height*.04)
+        throw new Error('Rejected game focus target');
+      await mouseClick(s.tabId,x,y);
+      await sleep(100);
+    }
+    await spaceKey(s.tabId);
+  }
+}
 async function close(tabId,reason){
   const s=sessions.get(tabId);
   if(!s||s.closing)return;
@@ -56,8 +103,13 @@ async function loop(s){
       });
       if(!s.active)break;
       if(reply?.stop){await close(s.tabId,reply.reason||'추적 종료');return;}
-      if([-1,0,1].includes(reply?.action))s.lastPulse=await pulse(s,reply.action,reply.holdMs);
-      else await sleep(60);
+      if(reply?.command==='tryAgain'||reply?.command==='space') {
+        await handleCommand(s,reply);
+        s.lastPulse=null;
+        await sleep(120);
+      } else if([-1,0,1].includes(reply?.action)){
+        s.lastPulse=await pulse(s,reply.action,reply.holdMs);
+      } else await sleep(60);
       const remaining=100-(Date.now()-started);
       if(remaining>0)await sleep(remaining);
     }catch(e){await close(s.tabId,'캡처 또는 입력 실패: '+(e?.message||e));return;}
