@@ -23,6 +23,7 @@
     let pulseCount = 0, measuredPulses = 0, overshoot10ms = 0, maxGapMs = 0;
     const gaps = hist(), holdErrors = hist();
     const tail = [];
+    const headRejectStages = Object.create(null);
     function addFrame(row) {
       if (row.screen !== 'walking' && row.event !== 'game-over') return;
       frames++;
@@ -54,16 +55,21 @@
       });
       if (tail.length > 12) tail.shift();
     }
+    function addHeadRejection(stage) {
+      const name = typeof stage === 'string' && /^[a-z-]{1,30}$/.test(stage) ? stage : 'unknown';
+      headRejectStages[name] = (headRejectStages[name] ?? 0) + 1;
+    }
     function summary() {
       return {
         frames, headMisses, headReacquires, bodyMisses, reversalsBlocked,
         velocityJumps, headRechecks, pulseCount, measuredPulses, overshoot10ms,
         maxGapMs, decisionGapP90Ms: percentile(gaps, .9),
+        headRejectStages: { ...headRejectStages },
         pulseAbsErrorP90Ms: percentile(holdErrors, .9),
         tail: tail.slice()
       };
     }
-    return { addFrame, summary };
+    return { addFrame, addHeadRejection, summary };
   }
   globalThis.__storkAutopilotRunMetrics = { create };
 })();
