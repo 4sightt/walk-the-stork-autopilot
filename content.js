@@ -16,7 +16,7 @@
   canvas.height = vision.height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const tracker = vision.createTracker();
-  const defaultControlMode = 'crossing-stream-wait';
+  const defaultControlMode = 'crossing-head-recheck';
   const root = document.createElement('div');
   root.id = 'stork-autopilot-panel';
   root.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483646';
@@ -24,7 +24,7 @@
   panel.innerHTML = [
     '<style>',
     '*{box-sizing:border-box}',
-    'section{width:300px;max-width:calc(100vw - 24px);background:#16202e;color:#f1f5fa;',
+    'section{width:270px;max-width:calc(100vw - 24px);background:#16202e;color:#f1f5fa;',
     'border:1px solid #57657b;border-radius:12px;box-shadow:0 8px 24px #0007;padding:10px;',
     'font:12px/1.45 system-ui,sans-serif}',
     'h3{font-size:14px;margin:0 0 5px}p{margin:5px 0;overflow-wrap:anywhere}',
@@ -38,50 +38,49 @@
     '#distanceM{width:100%;min-width:0;font:inherit;padding:5px;border-radius:5px;border:1px solid #6b819a}',
     '#scoreImage{width:100%;height:auto;background:white;border-radius:4px}',
     '</style>',
-    '<section><h3>Walk the Stork Autopilot</h3>',
-    '<p id="status" role="status">자동 시작 대기</p><p id="count"></p>',
-    '<p id="modeStatus">제어 방식 · 스트림 대기</p>',
-    '<div class="row"><label><input id="autoSave" type="checkbox" checked> 판별 결과 자동 저장</label></div>',
-    '<div class="row"><label for="maxRounds">연속 주행 판수 (1~100)</label>',
-    '<input id="maxRounds" type="number" min="1" max="100" step="1" value="10" style="width:65px"></div>',
-    '<div><label><input id="saveImages" type="checkbox"> 확인된 거리의 종료 화면도 저장</label></div>',
-    '<p id="saveStatus">요약 기록 자동 저장 · 이미지 선택 저장</p>',
-    '<div class="row"><button id="single">한 판 자동 시작</button>',
-    '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
-    '<details id="runLog"><summary>판 기록 · 거리 입력</summary>',
-    '<p id="bestDistance"></p>',
-    '<div class="row"><label for="loggedRun">기록 선택</label><select id="loggedRun"></select></div>',
-    '<p id="runResult"></p><img id="scoreImage" alt="게임 종료 화면의 거리" hidden>',
-    '<form id="distanceForm" hidden><label for="distanceM" id="distanceLabel">화면에 표시된 거리 (m)</label>',
-    '<div class="row"><input id="distanceM" inputmode="decimal" maxlength="20" required>',
-    '<button type="submit" id="saveDistance">거리 저장</button></div></form>',
-    '<div class="row"><button id="exportRuns">판 기록 CSV 내보내기</button></div>',
-    '<p id="logStatus" role="status"></p></details>',
-    '<details id="details"><summary>고급 설정 · 진단</summary>',
-    '<div class="row"><label for="controlMode">제어 방식</label><select id="controlMode">',
-    '<option value="' + defaultControlMode + '" selected>스트림 대기 (기본)</option>',
-    '<option value="head">기존 머리 위치</option>',
-    '<option value="pose">머리·몸통 기울기 (시험)</option>',
-    '<option value="distance">장거리 · 선제 제동 (시험)</option>',
-    '<option value="damped">장거리 · 중심 감쇠 (시험)</option>',
-    '<option value="fast">장거리 · 실시간 관측 (시험)</option>',
-    '<option value="synced">장거리 · 관측 보정 (시험)</option>',
-    '<option value="recover">장거리 · 추적 복귀 (시험)</option>',
-    '<option value="timed">장거리 · 펄스 보정 (시험)</option>',
-    '<option value="crossing">장거리 · 급반전 제동 (시험)</option>',
-    '<option value="crossing-deadline">급반전 제동 · 긴 펄스 보정 (시험)</option>',
-    '<option value="crossing-head-recheck">스트림 대기 · 머리 재검증 (시험)</option></select></div>',
-    '<p style="font-size:11px">자동 저장을 켜면 머리 검출 실패 원인과 창·탭 전환 횟수도 판 기록 CSV에 포함됩니다.</p>',
-    '<details id="manualDiagnostics"><summary>문제 조사 전용 상세 기록 (선택)</summary>',
-    '<div class="row"><button id="exportTrace">최근 프레임 상세 CSV 내보내기</button></div>',
-    '<label><input id="armEvidence" type="checkbox"> 다음 1판의 화면 프레임 보존 (이미지)</label>',
-    '<div><label><input id="armHeadDiagnostics" type="checkbox"> 다음 1판의 머리 검출 상세 단계 기록</label></div>',
-    '<div><label><input id="armFocusTrace" type="checkbox"> 다음 1판의 창·탭 포커스 상세 이벤트 기록</label></div>',
-    '<div class="row"><button id="exportEvidence">화면 프레임 ZIP 내보내기</button></div>',
-    '<div class="row"><button id="exportFocusTrace">창·탭 포커스 JSON 내보내기</button></div>',
-    '<p style="font-size:11px">포커스는 키보드 입력을 받을 창이나 탭의 상태입니다. 일반 기록에는 요약만 남고, 이미지와 전체 이벤트 JSON은 선택한 경우에만 보존합니다.</p>',
-    '<p id="focusStatus" role="status"></p>',
-    '<p id="evidenceStatus" role="status"></p><pre id="diagnostic"></pre></details></details></section>'
+    '<section><h3>황새 자동 걷기</h3>',
+    '<p id="status" role="status">준비</p>',
+    '<p id="count"></p>',
+    '<p id="modeStatus">스트림 대기 · 머리 재검증</p>',
+    '<div class="row"><label><input id="autoSave" type="checkbox" checked> 기록 자동 저장</label></div>',
+    '<div class="row"><label for="maxRounds">연속 주행 판수</label>',
+    '<input id="maxRounds" type="number" min="1" max="100" step="1" value="10" style="width:68px"></div>',
+    '<div class="row"><button id="single">한 판</button>',
+    '<button id="continuous">연속 주행</button><button id="stop">정지</button></div>',
+    '<p id="saveStatus"></p><p id="storedSummary"></p>',
+    '<div class="row"><button id="exportRuns">전체 기록 저장</button></div>',
+    '<p id="logStatus" role="status"></p>',
+    // Compatibility-only controls stay hidden; they cannot be activated from
+    // the simplified user interface, preserving legacy diagnostics/test wiring.
+    '<div id="legacyControls" hidden>',
+    '<input id="saveImages" type="checkbox">',
+    '<details id="runLog"><summary>이전 기록 보기</summary>',
+    '<p id="bestDistance"></p><select id="loggedRun"></select><p id="runResult"></p>',
+    '<img id="scoreImage" alt="" hidden>',
+    '<form id="distanceForm" hidden><label id="distanceLabel" for="distanceM"></label>',
+    '<input id="distanceM"><button id="saveDistance" type="submit">입력</button></form></details>',
+    '<details id="details"><summary>내부 진단</summary>',
+    '<select id="controlMode">',
+    '<option value="' + defaultControlMode + '" selected>스트림 대기 · 머리 재검증</option>',
+    '<option value="crossing-stream-wait">스트림 대기</option>',
+    '<option value="head">머리 위치</option>',
+    '<option value="pose">몸통 기울기</option>',
+    '<option value="distance">선제 제동</option>',
+    '<option value="damped">중심 감쇠</option>',
+    '<option value="fast">실시간 관측</option>',
+    '<option value="synced">관측 보정</option>',
+    '<option value="recover">추적 복귀</option>',
+    '<option value="timed">펄스 보정</option>',
+    '<option value="crossing">급반전 제동</option>',
+    '<option value="crossing-deadline">긴 펄스 보정</option></select>',
+    '<button id="exportTrace">상세 CSV</button>',
+    '<label><input id="armEvidence" type="checkbox">프레임 보존</label>',
+    '<label><input id="armHeadDiagnostics" type="checkbox">미검출 상세</label>',
+    '<label><input id="armFocusTrace" type="checkbox">포커스 상세</label>',
+    '<button id="exportEvidence">프레임 ZIP</button>',
+    '<button id="exportFocusTrace">포커스 JSON</button>',
+    '<p id="focusStatus"></p><p id="evidenceStatus"></p><pre id="diagnostic"></pre>',
+    '</details></div></section>'
   ].join('\n');
   document.documentElement.appendChild(root);
   const $ = id => panel.getElementById(id);
@@ -96,7 +95,7 @@
     recover: '장거리 추적 복귀 시험', timed: '장거리 펄스 보정 시험',
     crossing: '장거리 급반전 제동 시험', 'crossing-deadline': '급반전 제동 · 긴 펄스 보정 시험',
     'crossing-stream-wait': '스트림 대기',
-    'crossing-head-recheck': '스트림 대기 · 머리 재검증 시험'
+    'crossing-head-recheck': '스트림 대기 · 머리 재검증'
   };
   const extendedStreamWait = mode => mode === 'crossing-stream-wait' || mode === 'crossing-head-recheck';
   const usesLongPulseDeadlines = mode => mode === 'crossing-deadline' || extendedStreamWait(mode);
