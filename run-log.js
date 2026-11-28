@@ -89,15 +89,19 @@
       for (const item of snapshot) {
         if (typeof item?.runId !== 'string' || seen.has(item.runId) ||
             !Number.isFinite(item.startedAt) ||
-            !Number.isFinite(item.endedAt) || item.endType === 'in_progress' ||
+            !(Number.isFinite(item.endedAt) || (item.endedAt === null &&
+              item.endType === 'interrupted')) || item.endType === 'in_progress' ||
             activeRunIds.has(item.runId)) {
           throw new Error('주행 중이거나 변경된 기록은 비울 수 없습니다.');
         }
         seen.add(item.runId);
         const key = prefix + item.runId;
         const record = (await storage.get(key))[key];
+        const exactEnd = record?.endType === item.endType ||
+          (item.endType === 'interrupted' && record?.endType === 'in_progress' &&
+            record?.endedAt == null);
         if (!record || record.startedAt !== item.startedAt ||
-            record.endedAt !== item.endedAt || record.endType !== item.endType) {
+            (record.endedAt ?? null) !== item.endedAt || !exactEnd) {
           throw new Error('파일 저장 이후 기록이 변경되었습니다. 다시 내려받아 주세요.');
         }
         keys.push(key);
