@@ -98,9 +98,9 @@ test('head tracking requires a bounded outline and an eye, and rejects a fallen 
 
 test('fixed preset uses the full legacy controller, not a new balance formula', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(policy.settings)),
-    { gain: 8, damping: 1.1, center: 0.595, invert: false });
+    { gain: 8, damping: 1.1, center: 0.54, invert: false });
   const controller = policy.create();
-  const left = controller.step({ x: 0.54, y: 0.49 }, 1000);
+  const left = controller.step({ x: 0.48, y: 0.49 }, 1000);
   assert.equal(left.action, 1);
   assert.equal(left.controllerVersion, 'v0.9.1');
   assert.ok(left.holdMs <= 82);
@@ -111,6 +111,19 @@ test('fixed preset uses the full legacy controller, not a new balance formula', 
   assert.ok('latencyMs' in correction);
   assert.ok('cooldown' in correction);
   assert.ok('estimatedAcceleration' in correction);
+});
+
+test('WAFlash game-specific head target corrects a right-leaning but nearly stationary bird', () => {
+  // On the newer round-head sprite, x≈0.61 is visibly right of the ready
+  // reference and should receive an immediate left correction without needing
+  // a velocity observation; the unchanged original controller formula does it.
+  const bird = policy.create();
+  const d = bird.step({ x: 0.61, y: 0.56 }, 1000);
+  assert.equal(d.action, -1);
+  assert.ok(d.holdMs > 0 && d.holdMs <= 82);
+  assert.ok(d.err > 0.06);
+  const upright = policy.create().step({ x: 0.54, y: 0.49 }, 1000);
+  assert.equal(upright.action, 0);
 });
 
 test('WAFlash observation adapter matches fixed control equations frame by frame', () => {
