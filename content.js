@@ -57,7 +57,7 @@
     '<p id="bestDistance"></p><select id="loggedRun"></select><p id="runResult"></p>',
     '<img id="scoreImage" alt="" hidden>',
     '<form id="distanceForm" hidden><label id="distanceLabel" for="distanceM"></label>',
-    '<input id="distanceM"><button id="saveDistance" type="submit">Input</button></form></details>',
+    '<input id="distanceM"><button id="saveDistance" type="submit">Save</button></form></details>',
     '<details id="details"><summary>Internal Diagnostics</summary>',
     '<select id="controlMode">',
     '<option value="' + defaultControlMode + '" selected>Stream Wait + Head Recheck</option>',
@@ -161,7 +161,7 @@
         : 'not detected') +
         ' · angle ' + (Number.isFinite(run.pose?.angle) ? run.pose.angle.toFixed(3) : '—') +
         ' · reference ' + (Number.isFinite(run.pose?.reference) ? run.pose.reference.toFixed(3) : '—'),
-      'Observed ' + (run.trace?.length || 0) + 'frames' +
+      'Observed ' + (run.trace?.length || 0) + ' frames' +
         ' · forecast latency ' + (Number.isFinite(run.predictionLatencyMs)
           ? run.predictionLatencyMs + 'ms' : '—'),
       'Last input ' + (input ? input.label + ' · ' + input.ms + 'ms' : '—'),
@@ -225,7 +225,7 @@
       const options = [...recordedRuns].reverse().map(record => {
         const option = document.createElement('option');
         option.value = record.runId;
-        option.textContent = new Date(record.startedAt).toLocaleString('ko-KR') +
+        option.textContent = new Date(record.startedAt).toLocaleString('en-US') +
           ' · ' + record.mode + ' · ' + record.round + ' rounds';
         return option;
       });
@@ -759,7 +759,7 @@
       // Hold the previous policy state, but invalidate velocity attribution
       // until a reliable observation arrives again.
       if (s.walking) markTrackingGap(s);
-      return { status: s.geometry ? 'Game Waiting for Screen' : 'Scroll or zoom out until the game is fully visible' };
+      return { status: s.geometry ? 'Waiting for game-screen recognition' : 'Scroll or zoom out until the game is fully visible' };
     }
     s.lastKnownAt = now;
     if (screen === 'walking') {
@@ -767,7 +767,7 @@
         s.walking = true;
         s.tracked = 0;
         s.metrics = roundMetrics?.create();
-             s.lastHeadAt = now;
+        s.lastHeadAt = now;
         s.controller = policy.create();
         s.poseController = createPoseController(s.controlMode);
         s.poseTracker?.reset();
