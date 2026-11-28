@@ -41,21 +41,23 @@ async function mouseClick(tabId,x,y){
   await chrome.debugger.sendCommand(target(tabId),'Input.dispatchMouseEvent',{
     type:'mousePressed',x,y,button:'left',clickCount:1
   });
-  await sleep(45);
-  await chrome.debugger.sendCommand(target(tabId),'Input.dispatchMouseEvent',{
-    type:'mouseReleased',x,y,button:'left',clickCount:1
-  });
+  try{await sleep(45);}finally{
+    await chrome.debugger.sendCommand(target(tabId),'Input.dispatchMouseEvent',{
+      type:'mouseReleased',x,y,button:'left',clickCount:1
+    });
+  }
 }
 async function spaceKey(tabId){
   await chrome.debugger.sendCommand(target(tabId),'Input.dispatchKeyEvent',{
     type:'keyDown',key:' ',code:'Space',text:' ',unmodifiedText:' ',
     windowsVirtualKeyCode:32,nativeVirtualKeyCode:32,modifiers:0
   });
-  await sleep(85);
-  await chrome.debugger.sendCommand(target(tabId),'Input.dispatchKeyEvent',{
-    type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32,
-    nativeVirtualKeyCode:32,modifiers:0
-  });
+  try{await sleep(85);}finally{
+    await chrome.debugger.sendCommand(target(tabId),'Input.dispatchKeyEvent',{
+      type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32,
+      nativeVirtualKeyCode:32,modifiers:0
+    });
+  }
 }
 async function handleCommand(s,reply){
   if(reply.command==='tryAgain'){
