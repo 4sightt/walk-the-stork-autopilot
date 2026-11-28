@@ -1,0 +1,117 @@
+(() => {
+  'use strict';
+  if(globalThis.__storkAutopilotCore)return;
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  const sign=(n)=>n>0?1:n<0?-1:0;
+  const normal=(v,d)=>Number.isFinite(v)?v:d;
+  function createVelocityEstimator(){
+    let last=null;
+    function step(o){
+      const {t,x,stageLeft,stageWidth,velocity,quality,observationGap}=o;
+      const pos=(x-stageLeft)/stageWidth;
+      const rawSpeed=Number.isFinite(velocity/stageWidth)?clamp(velocity/stageWidth,-1.2,1.2):0;
+      const dt=last?t-last.t:null;
+      let differenceSpeed=null,reason='initial';
+      const reliable=Number.isFinite(quality)&&quality>=3;
+      if(!reliable)reason='quality';
+      else if(observationGap)reason='missing';
+      else if(last){
+        if(last.stageLeft!==stageLeft||last.stageWidth!==stageWidth)reason='geometry';
+        else if(dt<65||dt>400)reason='dt';
+        else {
+          differenceSpeed=(pos-last.pos)/(dt/1000);
+          reason=Math.abs(pos-last.pos)>.08||Math.abs(differenceSpeed)>1.2?'jump':'';
+        }
+      }
+      const usedSpeed=reason?rawSpeed:differenceSpeed;
+      last=reliable&&reason!=='jump'?{t,pos,stageLeft,stageWidth}:null;
+      return {rawSpeed,usedSpeed,differenceSpeed,
+        velocityMethod:reason?'upstream-ema-fallback':'adjacent-position',
+        velocityFallback:reason,velocityDtMs:dt};
+    }
+    return {step};
+  }
+  function create() {
+    const estimator=createVelocityEstimator();
+    const state={last:null,lastInputId:null,lastNonzero:0,lastNonzeroAt:-Infinity,
+      signedResponse:0,responseN:0,responseAligned:0,observedInputs:0,
+      avgIntervalMs:165,velocity:0,neutralCount:0,flipsAvoided:0,coasts:0,
+      lastDecision:null};
+    function step({t,x,y=NaN,stageLeft=0,stageWidth,velocity=0,settings={},lastInput=null,quality=NaN,observationGap=false}) {
+      if(!Number.isFinite(t)||!Number.isFinite(x)||!Number.isFinite(stageLeft)||!Number.isFinite(stageWidth)||!(stageWidth>0)||!Number.isFinite((x-stageLeft)/stageWidth)) throw new Error('invalid observation');
+      const gain=clamp(normal(settings.gain,11),1,30);
+      const damping=clamp(normal(settings.damping,1.1),0,5);
+      const center=clamp(normal(settings.center,.62),.45,.75);
+      const inverse=!!settings.invert;
+      const pos=(x-stageLeft)/stageWidth;
+      const err=pos-center;
+      const estimate=estimator.step({t,x,stageLeft,stageWidth,velocity,quality,observationGap});
+      const speed=estimate.usedSpeed;
+      const learningSpeed=estimate.rawSpeed;
+      let deltaV=null,aligned=null,inputAction=0,inputMs=0;
+      let inputLatencyMs=null;
+      if(state.last){
+        const dt=t-state.last.t;
+        if(dt>50&&dt<700)state.avgIntervalMs=clamp(state.avgIntervalMs*.8+dt*.2,75,350);
+      }
+      if(lastInput && lastInput.id!==state.lastInputId){
+        state.lastInputId=lastInput.id;
+        if(state.last && lastInput.action && lastInput.keyDownAt>=state.last.t-30 &&
+          lastInput.keyUpAt<=t+30 && t-state.last.t>=55 && t-state.last.t<=600){
+          inputAction=lastInput.action;
+          inputMs=Math.max(0,lastInput.actualMs||0);
+          inputLatencyMs=lastInput.keyDownAt-state.last.t;
+          deltaV=clamp(learningSpeed-state.last.speed,-1,1);
+          aligned=inputAction*deltaV;
+          state.signedResponse=state.responseN===0?aligned:state.signedResponse*.87+aligned*.13;
+          state.responseN++;
+          state.observedInputs++;
+          if(aligned>0.012)state.responseAligned++;
+        }
+      }
+      const measuredA=state.responseN>=8 && state.signedResponse>.025
+        ? clamp(state.signedResponse/(state.avgIntervalMs/1000),.28,1.5) : .6;
+      const latencyS=clamp((state.avgIntervalMs/1000)*(.45+.25*damping),.07,.30);
+      const stopping=sign(speed)*Math.min(speed*speed/(2*measuredA),.16);
+      const projected=err+speed*latencyS+stopping;
+      const gainFactor=clamp(gain/11,.55,1.7);
+      const deadzone=clamp(.036/Math.sqrt(gainFactor),.024,.06);
+      const urgent=Math.abs(err)>.24 || Math.abs(projected)>.22;
+      let logical=Math.abs(projected)>deadzone ? -sign(projected) : 0;
+      let coast=false,cooldown=false;
+      if(!urgent && sign(err)!==0 && sign(speed)===-sign(err) &&
+         Math.abs(speed)>.085 && Math.abs(err)<.13 &&
+         Math.abs(projected)<.08){logical=0;coast=true;state.coasts++;}
+      const physical= inverse ? -logical : logical;
+      let action=physical;
+      if(action && state.lastNonzero && action!==state.lastNonzero &&
+        t-state.lastNonzeroAt<320 && !urgent){
+        action=0;cooldown=true;state.flipsAvoided++;
+      }
+      if(action===0)state.neutralCount++;
+      else {state.lastNonzero=action;state.lastNonzeroAt=t;}
+      const holdMs=action===0?0:Math.round(clamp(
+        (20+Math.min(Math.abs(projected),.18)*245)*gainFactor,
+        20,82));
+      const result={controllerVersion:'v0.9.1',...estimate,action,holdMs,err,speed,forecast:projected,
+        projected,deadzone,stopping,latencyMs:Math.round(latencyS*1000),
+        estimatedAcceleration:+measuredA.toFixed(3),coast,cooldown,
+        observedDeltaV:deltaV,responseAlignment:aligned,responseSamples:state.responseN,
+        meanSignedResponse:state.responseN?+state.signedResponse.toFixed(4):null,
+        observedInputAction:inputAction,observedInputMs:inputMs,
+        inputLatencyMs,frameIntervalMs:Math.round(state.avgIntervalMs),
+        flipsAvoided:state.flipsAvoided,neutralCount:state.neutralCount,
+        quality};
+      state.last={t,pos,y,speed:learningSpeed,quality};
+      state.lastDecision=result;
+      return result;
+    }
+    function summary(){return {controllerVersion:'v0.9.1',responseSamples:state.responseN,
+      signedResponse:+state.signedResponse.toFixed(4),
+      responseAligned:state.responseAligned,flipsAvoided:state.flipsAvoided,
+      coastDecisions:state.coasts,neutralDecisions:state.neutralCount,
+      frameIntervalMs:Math.round(state.avgIntervalMs)};}
+    return {step,summary};
+  }
+  globalThis.__storkAutopilotCore={create};
+})();

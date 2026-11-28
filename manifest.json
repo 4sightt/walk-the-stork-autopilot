@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Walk the Stork Autopilot",
+  "version": "0.1.0",
+  "description": "Screen-based left/right balance controller for Walk the Stork on Waflash.",
+  "permissions": [
+    "debugger"
+  ],
+  "host_permissions": [
+    "https://waflash.org/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://waflash.org/2825*"
+      ],
+      "js": [
+        "vision.js",
+        "control.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
