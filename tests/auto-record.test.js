@@ -171,3 +171,70 @@ test('focus event summary is bounded, independent of optional focus JSON export'
   collectFocus(session, 'window.blur', {}, 8000);
   assert.equal(session.focusSummary.focusBlurs, 10);
 });
+
+test('elapsed seconds drive a one-file export and a confirmed snapshot clears only archived rounds', async () => {
+  const entries = {};
+  const storage = {
+    async get(key) {
+      return key == null ? structuredClone(entries) : { [key]: structuredClone(entries[key]) };
+    },
+    async set(values) { Object.assign(entries, structuredClone(values)); },
+    async remove(keys) { for (const key of keys) delete entries[key]; }
+  };
+  const store = records.createStore(storage);
+  await store.put({
+    runId: 'session:1', startedAt: 1000, endedAt: 76432,
+    endType: 'confirmed_game_over', mode: 'crossing-head-recheck',
+    metrics: { headMisses: 5, headRejectStages: { eye: 4 }, tail: [{ t: 76400, action: -1 }] }
+  });
+  await store.put({
+    runId: 'stale:2', startedAt: 80000, endedAt: null,
+    endType: 'in_progress'
+  });
+  const archived = await store.list(new Set());
+  const exported = records.csv(archived);
+  assert.match(exported, /durationSec/);
+  assert.match(exported, /walking_to_confirmed_over/);
+  assert.match(exported, /75\\.4/);
+  assert.match(exported, /headRejectStagesJson/);
+  assert.match(exported, /partial_or_interrupted/);
+  const snapshot = archived.map(record => ({
+    runId: record.runId, startedAt: record.startedAt, endedAt: record.endedAt,
+    endType: record.endType, revision: record.revision ?? null
+  }));
+  await store.put({
+    runId: 'new:3', startedAt: 86000, endedAt: 92000,
+    endType: 'confirmed_game_over'
+  });
+  const result = await store.clearArchived(snapshot);
+  assert.equal(result.cleared, 2);
+  assert.deepEqual((await store.list(new Set())).map(record => record.runId), ['new:3']);
+});
+
+test('archived records survive cancellation, active sessions and post-export edits', async () => {
+  const entries = {};
+  const storage = {
+    async get(key) {
+      return key == null ? structuredClone(entries) : { [key]: structuredClone(entries[key]) };
+    },
+    async set(values) { Object.assign(entries, structuredClone(values)); },
+    async remove(keys) { for (const key of keys) delete entries[key]; }
+  };
+  const store = records.createStore(storage);
+  await store.put({
+    runId: 'session:1', startedAt: 1000, endedAt: 2000,
+    endType: 'confirmed_game_over'
+  });
+  const snapshot = (await store.list(new Set())).map(record => ({
+    runId: record.runId, startedAt: record.startedAt, endedAt: record.endedAt,
+    endType: record.endType, revision: record.revision ?? null
+  }));
+  await assert.rejects(store.clearArchived(snapshot, new Set(['session:1'])));
+  await assert.rejects(store.clearArchived([]));
+  await store.put({
+    runId: 'session:1', startedAt: 1000, endedAt: 2000,
+    endType: 'confirmed_game_over', metrics: { headMisses: 2 }
+  });
+  await assert.rejects(store.clearArchived(snapshot), /변경/);
+  assert.equal((await store.list(new Set())).length, 1);
+});
