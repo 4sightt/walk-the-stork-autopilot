@@ -73,6 +73,9 @@ test('summary metrics keep a bounded tail and separate observed hold errors', ()
       keyDownEventAt: 1000 + t * 100, keyUpEventAt: 1000 + t * 100 + (t === 8 ? 52 : 35)
     });
   }
+  recorder.addHeadRejection('eye');
+  recorder.addHeadRejection('eye');
+  recorder.addHeadRejection('movement');
   const result = recorder.summary();
   assert.equal(result.frames, 40);
   assert.equal(result.headMisses, 1);
@@ -83,6 +86,8 @@ test('summary metrics keep a bounded tail and separate observed hold errors', ()
   assert.equal(result.pulseCount, 40);
   assert.equal(result.overshoot10ms, 1);
   assert.equal(result.maxGapMs, 421);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.headRejectStages)),
+    { eye: 2, movement: 1 });
   assert.equal(result.tail.length, 12);
   assert.ok(JSON.stringify(result).length < 2600);
 });
@@ -123,4 +128,46 @@ test('score crops have a byte budget without deleting compact records', async ()
   assert.equal(kept.evidence, undefined);
   assert.equal(kept.scoreScreen, 'omitted_storage_limit');
   assert.equal(kept.runId, 'r:1');
+});
+
+test('focus event summary is bounded, independent of optional focus JSON export', () => {
+  const listeners = () => ({ addListener() {} });
+  const scope = {
+    importScripts() {}, __storkAutopilotRunLog: records,
+    chrome: {
+      runtime: { onMessage: listeners() },
+      debugger: { onDetach: listeners(), onEvent: listeners() },
+      tabs: { onActivated: listeners(), onRemoved: listeners(), onUpdated: listeners() },
+      windows: { onFocusChanged: listeners() }
+    }
+  };
+  const backgroundSource = readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
+  vm.runInNewContext(backgroundSource +
+    '\\nglobalThis.__focusTest = { collectFocus, withFocusSummary };', scope);
+  const { collectFocus, withFocusSummary } = scope.__focusTest;
+  const focusSummary = {
+    focusBlurs: 0, focusGains: 0, visibilityHidden: 0, tabSwitches: 0,
+    windowSwitches: 0, debuggerLost: 0, events: []
+  };
+  const session = { persistRuns: true, round: { endType: 'in_progress' }, focusSummary };
+  collectFocus(session, 'window.blur', { hasFocus: false, visibility: 'visible' }, 1000);
+  collectFocus(session, 'window.focus', { hasFocus: true, visibility: 'visible' }, 2000);
+  collectFocus(session, 'document.visibilitychange', { visibility: 'hidden' }, 3000);
+  collectFocus(session, 'tabs.onActivated', { gameTab: false }, 4000);
+  collectFocus(session, 'windows.onFocusChanged', { gameWindow: false }, 5000);
+  collectFocus(session, 'debugger.onDetach', {}, 6000);
+  for (let i = 0; i < 9; i++) collectFocus(session, 'window.blur', { hasFocus: false }, 7000 + i);
+  const aggregate = JSON.parse(JSON.stringify(withFocusSummary(session, { frames: 100 })));
+  assert.equal(aggregate.frames, 100);
+  assert.equal(aggregate.focusBlurs, 10);
+  assert.equal(aggregate.focusGains, 1);
+  assert.equal(aggregate.visibilityHidden, 1);
+  assert.equal(aggregate.tabSwitches, 1);
+  assert.equal(aggregate.windowSwitches, 1);
+  assert.equal(aggregate.debuggerLost, 1);
+  assert.equal(aggregate.focusEvents.length, 8);
+  assert.equal(aggregate.focusEvents.at(-1).at, 7008);
+  session.round.endType = 'confirmed_game_over';
+  collectFocus(session, 'window.blur', {}, 8000);
+  assert.equal(session.focusSummary.focusBlurs, 10);
 });
