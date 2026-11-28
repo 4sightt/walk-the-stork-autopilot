@@ -14,6 +14,7 @@ function load(file, scope = {}) {
 const vision = load('vision.js').__storkAutopilotVision;
 const policy = load('control.js').__storkAutopilotCore;
 const runLog = load('run-log.js').__storkAutopilotRunLog;
+const runMetrics = load('run-metrics.js').__storkAutopilotRunMetrics;
 const workerScripts = { importScripts() {}, __storkAutopilotRunLog: runLog,
   __storkAutopilotFocusTrace: load('focus-trace.js').__storkAutopilotFocusTrace };
 
@@ -329,6 +330,7 @@ function contentHarness(options = {}) {
     __storkAutopilotVision: mockVision, __storkAutopilotCore: policy,
     __storkAutopilotDiagnostics: load('diagnostics.js').__storkAutopilotDiagnostics,
     __storkAutopilotRunLog: runLog,
+    __storkAutopilotRunMetrics: runMetrics,
     __storkAutopilotFrameEvidence: options.frameEvidence,
     __storkAutopilotPose: {
       createPoseTracker: () => ({
