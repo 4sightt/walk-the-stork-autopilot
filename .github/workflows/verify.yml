@@ -1,0 +1,32 @@
+name: Verify fixed-policy port
+
+on:
+  push:
+    branches:
+      - codex/port-fixed-balance-policy
+      - codex/waflash-body-pose-tracking
+      - codex/waflash-latency-compensation
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Node regression tests
+        run: node --test
+      - name: Syntax validation
+        run: |
+          node --check control.js
+          node --check content.js
+          node --check background.js
+          node --check vision.js
+          node --check pose.js
+          node --check diagnostics.js
+          node --check scripts/analyze-balance.js

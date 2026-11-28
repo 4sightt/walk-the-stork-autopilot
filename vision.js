@@ -1,128 +1,226 @@
-// Pixel-only bird-head tracking for a 1:1 Flash stage. No game internals.
+// Observes the WAFlash canvas in screenshots. Coordinates are normalized to its CSS content box.
 (() => {
   'use strict';
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  const width = 480;
+  const height = 300;
+  const gameAspect = 825 / 600;
+  const canvasSelector = '#waflashContainer > canvas#canvas.waflashCanvas';
+  const playSelector = '#waflashContainer > #waflash-play-button-container > #waflash-play-button';
+  const retryPoint = { x: 0.752, y: 0.155 };
 
   function discoverStage() {
-    const vw = innerWidth, vh = innerHeight;
-    const selectors = 'iframe,ruffle-player,canvas,embed,object,[id*="game"],[class*="game"],[id*="flash"],[class*="flash"]';
-    let best = null;
-    for (const el of document.querySelectorAll(selectors)) {
-      const r = el.getBoundingClientRect();
-      if (r.width < 250 || r.height < 250 || r.width > vw * 1.1 || r.height > vh * 1.1) continue;
-      if (r.right < 160 || r.bottom < 120 || r.left > vw - 160 || r.top > vh - 120) continue;
-      const css = getComputedStyle(el);
-      if (css.display === 'none' || css.visibility === 'hidden' || Number(css.opacity) === 0) continue;
-      const marker = (el.id + ' ' + (typeof el.className === 'string' ? el.className : '') + ' ' + (el.getAttribute('src') || '')).toLowerCase();
-      if (/advert|adsby|doubleclick|googlesyndication/.test(marker)) continue;
-      const ratio = r.width / r.height;
-      if (ratio < 1.5 || ratio > 2.05) continue;
-      const centerX = (r.left + r.width / 2) / vw, centerY = (r.top + r.height / 2) / vh;
-      // The Waflash player is a wide rectangular stage, not a square.
-      const score = Math.min(r.width, r.height) / 140
-        + (['IFRAME','CANVAS','RUFFLE-PLAYER','EMBED','OBJECT'].includes(el.tagName) ? 4 : 0)
-        + (/game|flash|player|ruffle|stork/.test(marker) ? 2 : 0)
-        - Math.abs(Math.log(ratio / 1.84)) * 7
-        - Math.abs(centerX - 0.5) - Math.abs(centerY - 0.46);
-      if (!best || score > best.score) {
-        best = {rect: {left:r.left, top:r.top, width:r.width, height:r.height},
-          element:el, score};
+    const element = document.querySelector(canvasSelector);
+    if (!element || getComputedStyle(element).visibility !== 'visible') return null;
+    const { left, top, width: canvasWidth, height: canvasHeight } = element.getBoundingClientRect();
+    // WAFlash centers the game in the canvas and adds bars when its aspect changes.
+    // Express every screen in the same 1.6:1 reference used by the pixel classifiers.
+    const gameWidth = Math.min(canvasWidth, canvasHeight * gameAspect);
+    const height = gameWidth / gameAspect;
+    const width = height * 1.6;
+    if (gameWidth < 260 || height < 185) return null;
+    const rect = {
+      left: left + (canvasWidth - width) / 2,
+      top: top + (canvasHeight - height) / 2,
+      width,
+      height
+    };
+    return { element, rect, canvasRect: { left, top, width: canvasWidth, height: canvasHeight } };
+  }
+
+  function pointOn(element, x, y) {
+    return element?.contains(document.elementFromPoint(x, y));
+  }
+
+  function playerButton() {
+    const button = document.querySelector(playSelector);
+    if (!button || getComputedStyle(button).visibility !== 'visible') return null;
+    const rect = button.getBoundingClientRect();
+    const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    return pointOn(button, point.x, point.y) ? point : null;
+  }
+
+  function measureInk(pixels, left, top, right, bottom) {
+    let count = 0;
+    let minX = right;
+    let maxX = left;
+    let minY = bottom;
+    let maxY = top;
+    for (let y = top; y < bottom; y++) {
+      for (let x = left; x < right; x++) {
+        const i = 4 * (y * width + x);
+        if (pixels[i] >= 110 || pixels[i + 1] >= 110 || pixels[i + 2] >= 110) continue;
+        count++;
+        minX = Math.min(x, minX);
+        maxX = Math.max(x, maxX);
+        minY = Math.min(y, minY);
+        maxY = Math.max(y, maxY);
       }
     }
-    return best;
+    return { count, minX, maxX, minY, maxY };
   }
 
-  function detectHead(image, width, height, rect, viewport, previous) {
-    if (!rect || !image || !image.data || !viewport.width || !viewport.height) return null;
-    const sx = width / viewport.width, sy = height / viewport.height;
-    const left = rect.left * sx, top = rect.top * sy;
-    const sw = rect.width * sx, sh = rect.height * sy;
-    if (sw < 130 || sh < 130) return null;
-    const px = image.data;
-    const dark = (x,y) => {
-      x = Math.round(x); y = Math.round(y);
-      if (x < 0 || y < 0 || x >= width || y >= height) return false;
-      const i = 4*(y*width+x);
-      return px[i] < 98 && px[i+1] < 98 && px[i+2] < 98;
-    };
-    const bright = (x,y) => {
-      x = Math.round(x); y = Math.round(y);
-      if (x < 0 || y < 0 || x >= width || y >= height) return false;
-      const i = 4*(y*width+x);
-      return px[i] > 165 && px[i+1] > 165 && px[i+2] > 165;
-    };
-    const scan = (local) => {
-      const pad = 0.09 * sw;
-      const lastX = previous?.x * sx, lastY = previous?.y * sy;
-      const x0 = Math.max(0, left+pad, local ? lastX-sw*.19 : -Infinity);
-      const x1 = Math.min(width-1, left+sw-pad, local ? lastX+sw*.19 : Infinity);
-      const y0 = Math.max(0, top+sh*.18, local ? lastY-sh*.21 : -Infinity);
-      const y1 = Math.min(height-1, top+sh*.78, local ? lastY+sh*.21 : Infinity);
-      const offsets = [];
-      for (let j=0;j<16;j++) {
-        const a = j*Math.PI/8;
-        offsets.push([Math.cos(a),Math.sin(a)]);
+  function textAt(pixels, box, bounds, minInk) {
+    const { count, minX, minY, maxX, maxY } = measureInk(pixels, ...box);
+    return count >= minInk && [minX, minY, maxX, maxY].every((value, i) =>
+      Math.abs(value - bounds[i]) <= 4
+    );
+  }
+
+  function scene({ data }) {
+    // The game's right-hand labels have distinct widths and a blank row between them.
+    // The distance on the end screen grows leftward as more digits are displayed.
+    if (textAt(data, [325, 38, 399, 55], [332, 43, 390, 50], 65) &&
+        textAt(data, [338, 58, 381, 78], [347, 63, 372, 71], 28) &&
+        measureInk(data, 330, 54, 397, 60).count < 8 &&
+        measureInk(data, 117, 20, 313, 79).count > 450) {
+      return 'over';
+    }
+
+    if (textAt(data, [49, 22, 313, 46], [56, 29, 174, 41], 390) &&
+        textAt(data, [51, 87, 268, 108], [58, 94, 253, 103], 270) &&
+        measureInk(data, 55, 47, 424, 78).count > 750) {
+      return 'title';
+    }
+
+    const emptyBelow = measureInk(data, 50, 47, 404, 105).count < 16;
+    if (emptyBelow && textAt(data, [50, 22, 318, 46], [56, 29, 306, 44], 530)) {
+      return 'ready';
+    }
+
+    // The in-run distance is right-aligned on the "m". New digits extend left.
+    const distance = measureInk(data, 28, 19, 137, 46);
+    if (emptyBelow && distance.count > 52 && distance.minX >= 33 &&
+        Math.abs(distance.maxX - 103) <= 5 && distance.minY >= 21 && distance.minY <= 28 &&
+        measureInk(data, 137, 22, 403, 47).count < 16) {
+      return 'walking';
+    }
+
+    return 'unknown';
+  }
+
+  function createTracker() {
+    const firstX = 125;
+    const lastX = 365;
+    const firstY = 120;
+    const lastY = 244;
+    const mask = new Uint8Array(width * height);
+    const queue = new Int32Array((lastX - firstX) * (lastY - firstY));
+    const dark = (data, i) => data[i] < 75 && data[i + 1] < 75 && data[i + 2] < 75;
+
+    function reject(rejected, previous, stage, rank, x, y) {
+      rejected.counts[stage] = (rejected.counts[stage] || 0) + 1;
+      const distance = previous ? Math.hypot(x - previous.x, y - previous.y) : Math.abs(x - .54);
+      if (rank > rejected.rank || (rank === rejected.rank && distance < rejected.distance)) {
+        Object.assign(rejected, { rank, stage, x, y, distance });
       }
-      const radii = [0.023,0.028,0.033,0.038].map(f => Math.min(sw,sh)*f).filter(r => r >= 4.5);
-      let best = null;
-      const step = local ? 2 : 3;
-      for (let y=Math.ceil(y0);y<y1;y+=step) {
-        for (let x=Math.ceil(x0);x<x1;x+=step) {
-          if (!bright(x,y)) continue;
-          for (const radius of radii) {
-            if (!bright(x-radius*.35,y) || !bright(x+radius*.35,y)) continue;
-            let hits = 0;
-            for (const [cx,cy] of offsets) {
-              const rx = cx*radius, ry=cy*radius;
-              if (dark(x+rx,y+ry) ||
-                  dark(x+cx*(radius-1.5),y+cy*(radius-1.5)) ||
-                  dark(x+cx*(radius+1.5),y+cy*(radius+1.5))) hits++;
-            }
-            if (hits < 12) continue;
-            const proximity = previous ? Math.hypot((x-lastX)/sw,(y-lastY)/sh) : Math.hypot((x-left)/sw-.44,(y-top)/sh-.47);
-            const score = hits / 16 * 5 - proximity * (previous ? 1.5 : 0.4);
-            if (!best || score > best.score) best = {x:x/sx,y:y/sy,
-              score:3+(hits-12)*.18, ringHits:hits};
-          }
+    }
+
+    function find({ data }, previous, recheck, diagnostics) {
+      // Flood-fill the regions bounded by black outlines. The head has a small,
+      // round interior with a dark eye. Background shapes and the body fail these checks.
+      mask.fill(1);
+      for (let y = firstY; y < lastY; y++) {
+        for (let x = firstX; x < lastX; x++) {
+          const index = y * width + x;
+          mask[index] = dark(data, index * 4) ? 1 : 0;
         }
       }
-      return best;
-    };
-    return (previous && scan(true)) || scan(false);
+
+      let best = null;
+      let nearMiss = null, ambiguous = false;
+      // Keep a representative of the furthest reached gate and count the
+      // first failed gate for each candidate. Never probe later gates.
+      const rejected = diagnostics ? { rank: -1, stage: 'no-candidate', counts: {} } : null;
+      for (let y = firstY; y < lastY; y++) {
+        for (let x = firstX; x < lastX; x++) {
+          const seed = y * width + x;
+          if (mask[seed]) continue;
+          mask[seed] = 1;
+          queue[0] = seed;
+          let count = 1;
+          let minX = x;
+          let maxX = x;
+          let maxY = y;
+
+          for (let i = 0; i < count; i++) {
+            const p = queue[i];
+            const column = p % width;
+            minX = Math.min(minX, column);
+            maxX = Math.max(maxX, column);
+            maxY = Math.max(maxY, (p - column) / width);
+            if (!mask[p - 1]) { mask[p - 1] = 1; queue[count++] = p - 1; }
+            if (!mask[p + 1]) { mask[p + 1] = 1; queue[count++] = p + 1; }
+            if (!mask[p - width]) { mask[p - width] = 1; queue[count++] = p - width; }
+            if (!mask[p + width]) { mask[p + width] = 1; queue[count++] = p + width; }
+          }
+
+          const w = maxX - minX + 1;
+          const h = maxY - y + 1;
+          if (w < 12 || w > 23 || h < 12 || h > 23 || w / h < 0.66 || w / h > 1.5 ||
+              count < 140 || count > 380 || count / (w * h) < 0.58) {
+            // Exclude broad background floods and tiny speckles from diagnostic
+            // candidates. This window does not affect detection.
+            if (rejected && w >= 8 && w <= 36 && h >= 8 && h <= 36 && count >= 60 && count <= 750) {
+              reject(rejected, previous, 'outline', 0, (minX + maxX) / (2 * width), (y + maxY) / (2 * height));
+            }
+            continue;
+          }
+
+          const cx = (minX + maxX) / 2;
+          const cy = (y + maxY) / 2;
+          let eye = 0;
+          for (let ey = Math.ceil(cy - h * 0.29); ey <= cy + h * 0.16; ey++) {
+            for (let ex = Math.ceil(cx - w * 0.12); ex <= cx + w * 0.28; ex++) {
+              if (dark(data, 4 * (ey * width + ex))) eye++;
+            }
+          }
+          if (!eye || eye > 16) {
+            if (rejected) reject(rejected, previous, 'eye', 1, cx / width, cy / height);
+            continue;
+          }
+
+          const position = { x: cx / width, y: cy / height };
+          if (position.y > 0.748) {
+            if (rejected) reject(rejected, previous, 'vertical', 2, position.x, position.y);
+            continue;
+          }
+          const shift = previous
+            ? Math.hypot(position.x - previous.x, position.y - previous.y)
+            : Math.abs(position.x - 0.54);
+          const score = count / (w * h) - shift;
+          if (previous && shift > 0.10) {
+            if (rejected) reject(rejected, previous, 'movement', 3, position.x, position.y);
+            if (recheck && shift <= 0.115) {
+              ambiguous ||= !!nearMiss;
+              nearMiss = { ...position, score };
+            }
+            continue;
+          }
+          if (!best || score > best.score) best = { ...position, score };
+        }
+      }
+      if (best) return best;
+      if (!ambiguous && nearMiss && recheck(nearMiss)) return nearMiss;
+      if (diagnostics) {
+        const sample = !ambiguous && nearMiss ? nearMiss : rejected;
+        Object.assign(diagnostics, {
+          headRejectStage: rejected.stage,
+          headRejectCounts: Object.entries(rejected.counts).map(([stage, count]) => stage + ':' + count).join('|'),
+          headCandidateX: sample.x, headCandidateY: sample.y,
+          headCandidateShift: previous && sample.x !== undefined
+            ? Math.hypot(sample.x - previous.x, sample.y - previous.y) : undefined,
+          headBodyCheck: ambiguous ? 'ambiguous' : nearMiss
+            ? diagnostics.headBodyCheck ?? 'rejected' : 'not-attempted'
+        });
+      }
+      return null;
+    }
+
+    return { find };
   }
 
-  // Screen-only detection of the game's specific end overlay (score / TRY AGAIN / QUIT).
-  // Text is rendered inside Flash, so HTML DOM text queries cannot detect it.
-  function gameOverVisible(image, width, height, rect, viewport) {
-    if (!image?.data || !rect || !viewport?.width || !viewport?.height) return false;
-    const sx = width / viewport.width, sy = height / viewport.height;
-    const zones = [
-      [.66,.125,.79,.19], // TRY AGAIN, upper option
-      [.68,.205,.75,.26], // QUIT, lower option
-      [.45,.06,.64,.30],  // large distance display
-      [.20,.08,.35,.22]   // whitespace guard
-    ];
-    const stats = zones.map(([x0,y0,x1,y1])=>{
-      const left = Math.max(0,Math.floor((rect.left+rect.width*x0)*sx));
-      const right = Math.min(width,Math.ceil((rect.left+rect.width*x1)*sx));
-      const top = Math.max(0,Math.floor((rect.top+rect.height*y0)*sy));
-      const bottom = Math.min(height,Math.ceil((rect.top+rect.height*y1)*sy));
-      let samples=0, dark=0, white=0;
-      for(let y=top;y<bottom;y+=3)for(let x=left;x<right;x+=3){
-        const i=4*(y*width+x),p=image.data;
-        const hi=Math.max(p[i],p[i+1],p[i+2]);
-        const lo=Math.min(p[i],p[i+1],p[i+2]);
-        samples++;
-        if(hi<100)dark++;
-        if(lo>225)white++;
-      }
-      return samples ? {dark:dark/samples,white:white/samples} : {dark:0,white:0};
-    });
-    const [tryAgain,quit,score,blank]=stats;
-    return tryAgain.dark>.035 && tryAgain.dark<.27 && tryAgain.white>.65
-      && quit.dark>.025 && quit.dark<.28 && quit.white>.62
-      && score.dark>.055 && score.white>.60
-      && blank.dark<.012 && blank.white>.9;
-  }
-  globalThis.__storkAutopilotVision = {discoverStage, detectHead, gameOverVisible};
+  globalThis.__storkAutopilotVision = {
+    width, height, discoverStage, pointOn, playerButton, retryPoint, scene, createTracker
+  };
 })();

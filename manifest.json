@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.2.0",
-  "description": "Waflash game start, visual balance control and optional automatic retry.",
+  "version": "0.4.7",
+  "description": "Start, stop, and repeat Walk the Stork on WAFlash, with local round records.",
   "permissions": [
-    "debugger"
+    "debugger",
+    "storage"
   ],
   "host_permissions": [
     "https://waflash.org/*"
@@ -20,6 +21,10 @@
       "js": [
         "vision.js",
         "control.js",
+        "pose.js",
+        "diagnostics.js",
+        "run-log.js",
+        "frame-evidence.js",
         "content.js"
       ],
       "run_at": "document_idle"
