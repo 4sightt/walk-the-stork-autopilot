@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Walk the Stork Autopilot",
-  "version": "0.3.9",
-  "description": "WAFlash stork autopilot with optional low-latency visual feedback.",
+  "version": "0.4.0",
+  "description": "WAFlash stork autopilot with timed fallback capture for long-distance walking.",
   "permissions": [
     "debugger"
   ],

@@ -6,18 +6,18 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function harness({ unsupported = false } = {}) {
+function harness({ unsupported = false, streamDuringShot, deferFirstShot = false } = {}) {
   let now = 1100;
   const commands = [];
   const listeners = {};
   const on = name => ({ addListener(fn) { listeners[name] = fn; } });
+  let started;
+  let complete;
+  const shotStarted = new Promise(resolve => { started = resolve; });
   const context = {
     Date: { now: () => now },
-    setTimeout(fn, ms) {
-      queueMicrotask(() => { now += ms; fn(); });
-      return 1;
-    },
-    clearTimeout() {},
+    setTimeout: (fn, ms) => setImmediate(() => { now += ms; fn(); }),
+    clearTimeout: clearImmediate,
     chrome: {
       runtime: { onMessage: on('message') },
       debugger: {
@@ -27,7 +27,16 @@ function harness({ unsupported = false } = {}) {
           commands.push([method, params]);
           if (method === 'Page.startScreencast' && unsupported) throw new Error('unsupported');
           if (method === 'Page.captureScreenshot') {
+            if (deferFirstShot && !complete) {
+              const blocked = new Promise(resolve => { complete = resolve; });
+              started();
+              await blocked;
+              return { data: 'screenshot' };
+            }
             now += 68;
+            if (streamDuringShot) {
+              frame(now - streamDuringShot.age, streamDuringShot.metadata, 'late-stream');
+            }
             return { data: 'screenshot' };
           }
         },
@@ -44,16 +53,15 @@ function harness({ unsupported = false } = {}) {
   const { captureFrame, close, sessions } = context.testApi;
   const session = { target: { tabId: 1 }, attached: true, abort: new AbortController() };
   sessions.set(1, session);
-  return {
-    session, commands, captureFrame, close,
-    frame(time, changes = {}, data = 'stream') {
-      listeners.event({ tabId: 1 }, 'Page.screencastFrame', {
-        data, sessionId: 3,
-        metadata: { timestamp: time / 1000, deviceWidth: 1328, deviceHeight: 836,
-          pageScaleFactor: 1, offsetTop: 0, scrollOffsetX: 0, scrollOffsetY: 44, ...changes }
-      });
-    }
-  };
+  function frame(time, changes = {}, data = 'stream') {
+    listeners.event({ tabId: 1 }, 'Page.screencastFrame', {
+      data, sessionId: 3,
+      metadata: { timestamp: time / 1000, deviceWidth: 1328, deviceHeight: 836,
+        pageScaleFactor: 1, offsetTop: 0, scrollOffsetX: 0, scrollOffsetY: 44, ...changes }
+    });
+  }
+  return { session, commands, captureFrame, close, frame, shotStarted,
+    currentTime: () => now, completeScreenshot: () => complete() };
 }
 
 const layout = { geometry: { viewport: { width: 1328, height: 836 } },
@@ -111,6 +119,58 @@ test('leaving the round stops the stream before acquiring a screenshot', async (
   await h.captureFrame(h.session, { ...layout, stream: undefined });
   assert.deepEqual(h.commands.map(([method]) => method), ['Page.stopScreencast', 'Page.captureScreenshot']);
   assert.equal(h.session.cast, null);
+});
+
+test('capture alignment uses a newer valid stream frame delivered while a screenshot is in flight', async () => {
+  const h = harness({ streamDuringShot: { age: 10 } });
+  const frame = await h.captureFrame(h.session, { ...layout, stream: { ...layout.stream, alignTimes: true } });
+  assert.equal(frame.frame, 'late-stream');
+  assert.equal(frame.captureSource, 'stream');
+  assert.equal(frame.supersededScreenshot, true);
+  assert.equal(frame.captureDoneAt - frame.capturedAt, 10);
+  assert.equal(frame.observedAt, undefined);
+});
+
+test('a retained fallback uses the screenshot midpoint for motion and keeps the request time', async () => {
+  const aligned = { ...layout, stream: { ...layout.stream, alignTimes: true } };
+  for (const options of [{}, { streamDuringShot: { age: 10, metadata: { scrollOffsetY: 20 } } },
+    { streamDuringShot: { age: 50 } }]) {
+    const h = harness(options);
+    const frame = await h.captureFrame(h.session, aligned);
+    assert.equal(frame.captureSource, 'screenshot');
+    assert.equal(frame.observedAt - frame.capturedAt, 34);
+    assert.equal(frame.captureDoneAt - frame.capturedAt, 68);
+  }
+});
+
+test('a stream can win before the screenshot reply, with no overlapping screenshot requests', async () => {
+  const h = harness({ deferFirstShot: true });
+  const aligned = { ...layout, stream: { ...layout.stream, alignTimes: true } };
+  const waiting = h.captureFrame(h.session, aligned);
+  await h.shotStarted;
+  h.frame(h.currentTime(), {}, 'wins-while-pending');
+  const frame = await waiting;
+  assert.equal(frame.frame, 'wins-while-pending');
+  assert.ok(h.session.pendingScreenshot);
+
+  const confirming = h.captureFrame(h.session, { ...aligned, stream: { ...aligned.stream, confirmOver: true } });
+  await new Promise(resolve => setImmediate(resolve));
+  const shots = () => h.commands.filter(([method]) => method === 'Page.captureScreenshot').length;
+  assert.equal(shots(), 1);
+  h.completeScreenshot();
+  assert.equal((await confirming).captureSource, 'screenshot');
+  assert.equal(shots(), 2);
+});
+
+test('game-over confirmation bypasses the stream immediately', async () => {
+  const h = harness();
+  h.session.cast = {};
+  h.frame(1095);
+  h.commands.length = 0;
+  const frame = await h.captureFrame(h.session, { ...layout, stream: { ...layout.stream, confirmOver: true } });
+  assert.deepEqual(h.commands.map(([method]) => method), ['Page.stopScreencast', 'Page.captureScreenshot']);
+  assert.equal(frame.capturedAt, 1100);
+  assert.equal(frame.captureSource, 'screenshot');
 });
 
 test('session close waits for the held key to release, stops capture, then detaches', async () => {

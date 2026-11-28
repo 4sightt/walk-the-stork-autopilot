@@ -5,6 +5,7 @@ const sessions = new Map();
 const streamMinIntervalMs = 65;
 const streamMaxAgeMs = 45;
 const streamWaitMs = 35;
+const alignedStreamWaitMs = 12;
 const keys = {
   ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 },
   ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 },
@@ -127,40 +128,97 @@ function matchesViewport(metadata, layout) {
     Math.abs(metadata.scrollOffsetY - layout.stream.scrollY) <= 1;
 }
 
+function earliestStreamFrameAt(s, layout) {
+  return Math.max((s.lastFrameAt ?? 0) + streamMinIntervalMs,
+    s.lastInput?.keyUpAt ?? 0, layout.stream.changedAt + 1);
+}
+
+function latestUsableStreamFrame(s, layout, earliest, now) {
+  const frame = s.cast?.latest;
+  if (!frame || frame.capturedAt < earliest || now - frame.capturedAt > streamMaxAgeMs ||
+      !matchesViewport(frame.metadata, layout)) return null;
+  return { frame: frame.data, capturedAt: frame.capturedAt,
+    captureDoneAt: frame.receivedAt, captureSource: 'stream' };
+}
+
 async function waitForStreamFrame(s, layout) {
   // Preserve the controller's minimum velocity interval and observe a
   // completed pulse before making another decision.
-  const earliest = Math.max((s.lastFrameAt ?? 0) + streamMinIntervalMs,
-    s.lastInput?.keyUpAt ?? 0, layout.stream.changedAt + 1);
+  const earliest = earliestStreamFrameAt(s, layout);
   await delay(s, earliest - Date.now());
-  const until = Date.now() + streamWaitMs;
+  const until = Date.now() + (layout.stream.alignTimes ? alignedStreamWaitMs : streamWaitMs);
   while (!s.abort.signal.aborted) {
     const now = Date.now();
     const frame = s.cast?.latest;
     if (!s.cast || (frame && !matchesViewport(frame.metadata, layout))) return null;
-    if (frame && frame.capturedAt >= earliest && now - frame.capturedAt <= streamMaxAgeMs) {
-      return { frame: frame.data, capturedAt: frame.capturedAt,
-        captureDoneAt: frame.receivedAt, captureSource: 'stream' };
-    }
+    const usable = latestUsableStreamFrame(s, layout, earliest, now);
+    if (usable) return usable;
     if (now >= until) break;
     await delay(s, Math.min(8, until - now));
   }
   return null;
 }
 
+async function screenshot(s) {
+  const capturedAt = Date.now();
+  const image = await send(s, 'Page.captureScreenshot', {
+    format: 'jpeg', quality: 85, fromSurface: true, captureBeyondViewport: false
+  });
+  return { frame: image.data, capturedAt, captureDoneAt: Date.now(), captureSource: 'screenshot' };
+}
+
+function alignScreenshot(frame) {
+  // CDP provides a bounded request/reply interval for screenshots.
+  // Keep the request time in the log and use the midpoint for velocity.
+  return { ...frame, observedAt: Math.round((frame.capturedAt + frame.captureDoneAt) / 2) };
+}
+
+async function raceFallback(s, layout) {
+  const earliest = earliestStreamFrameAt(s, layout);
+  const pending = screenshot(s).then(frame => ({ frame }), error => ({ error }));
+  s.pendingScreenshot = pending;
+  void pending.then(() => {
+    if (s.pendingScreenshot === pending) s.pendingScreenshot = null;
+  });
+
+  while (!s.abort.signal.aborted) {
+    const fresh = latestUsableStreamFrame(s, layout, earliest, Date.now());
+    if (fresh) return { ...fresh, supersededScreenshot: true };
+    const settled = await Promise.race([pending, delay(s, 8)]);
+    if (!settled) continue;
+    if (settled.error) throw settled.error;
+
+    const frame = alignScreenshot(settled.frame);
+    const newer = latestUsableStreamFrame(s, layout, Math.max(earliest, frame.observedAt + 1), Date.now());
+    return newer ? { ...newer, supersededScreenshot: true } : frame;
+  }
+  return { capturedAt: Date.now() };
+}
+
 async function captureFrame(s, layout) {
   const visible = !!layout?.geometry && !layout.player;
-  await setScreencast(s, visible && !!layout.stream);
+  // Confirm a possible game over with a second screenshot. A stream frame
+  // of different quality can be unclassified and reset the consecutive count.
+  await setScreencast(s, visible && !!layout.stream && !layout.stream.confirmOver);
   if (s.cast) {
     const fresh = await waitForStreamFrame(s, layout);
     if (fresh) return fresh;
   }
-  const capturedAt = Date.now();
-  if (!visible || s.abort.signal.aborted) return { capturedAt };
-  const capture = await send(s, 'Page.captureScreenshot', {
-    format: 'jpeg', quality: 85, fromSurface: true, captureBeyondViewport: false
-  });
-  return { frame: capture.data, capturedAt, captureDoneAt: Date.now(), captureSource: 'screenshot' };
+  if (!visible || s.abort.signal.aborted) return { capturedAt: Date.now() };
+
+  // A previous stream decision may have left one passive snapshot in
+  // flight. Drain it before requesting another snapshot of this tab.
+  if (s.pendingScreenshot) {
+    await s.pendingScreenshot;
+    if (s.abort.signal.aborted) return { capturedAt: Date.now() };
+    if (s.cast) {
+      const fresh = latestUsableStreamFrame(s, layout, earliestStreamFrameAt(s, layout), Date.now());
+      if (fresh) return fresh;
+    }
+  }
+  if (layout.stream?.alignTimes && s.cast) return raceFallback(s, layout);
+  const frame = await screenshot(s);
+  return layout.stream?.alignTimes ? alignScreenshot(frame) : frame;
 }
 
 function close(s, reason) {
@@ -194,7 +252,7 @@ async function loop(s) {
       const capture = await captureFrame(s, layout);
       if (s.abort.signal.aborted) break;
       const { capturedAt } = capture;
-      if (capture.frame) s.lastFrameAt = capturedAt;
+      if (capture.frame) s.lastFrameAt = capture.observedAt ?? capturedAt;
       const reply = await message(s, 'STORK_FRAME', {
         ...capture, geometry: layout?.geometry, input: s.lastInput
       });

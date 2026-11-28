@@ -313,13 +313,14 @@ function contentHarness(options = {}) {
       controls.get('exportTrace').click();
       return exportBlob?.text();
     },
-    async see(next, advance = 100, track = true, input, captureSource) {
+    async see(next, advance = 100, track = true, input, captureSource, observationOffset) {
       screen = next;
       hasHead = track;
       now += advance;
       const { geometry } = await message('STORK_LAYOUT');
       return message('STORK_FRAME', { geometry, capturedAt: now - 12, captureDoneAt: now - 3,
-        frame: 'AA==', input, captureSource });
+        frame: 'AA==', input, captureSource,
+        observedAt: observationOffset == null ? undefined : now - 12 + observationOffset });
     }
   };
 }
@@ -463,6 +464,7 @@ test('fast feedback requests a stream only during the walk and uses the damped c
   assert.equal(brake.unshapedHoldMs, 47);
   assert.equal(brake.holdMs, 35);
   await game.see('over');
+  assert.equal((await game.layout()).stream.confirmOver, true);
   assert.equal((await game.see('over')).command, 'retry');
   assert.equal((await game.layout()).stream, undefined);
   game.finish('사용자 정지');
@@ -471,6 +473,26 @@ test('fast feedback requests a stream only during the walk and uses the damped c
   assert.equal(run.captureSources.stream.n, 2);
   assert.equal(run.captureSources.stream.median, 9);
   assert.equal(run.decisionIntervalMs.median, 100);
+});
+
+test('capture alignment sends the midpoint to the controller while retaining the original observation key', async () => {
+  const game = contentHarness({ mode: 'synced', bodyAvailable: true });
+  game.setPoseX(0.54);
+  game.press('continuous');
+  await game.see('walking');
+  assert.equal((await game.layout()).stream.alignTimes, true);
+  await game.see('walking', 100, true, undefined, 'screenshot', 34);
+  const fallbackRequestAt = game.time() - 12;
+  game.setPoseX(0.563);
+  const next = await game.see('walking', 100, true, undefined, 'stream');
+  assert.equal(next.velocityDtMs, 66);
+  game.finish('사용자 정지');
+  const csv = await game.export();
+  const [header, ...rows] = csv.trim().split(/\r?\n/);
+  const columns = header.split(',');
+  const fallback = rows.map(row => row.split(',')).find(row => row[columns.indexOf('captureSource')] === 'screenshot');
+  assert.equal(Number(fallback[columns.indexOf('t')]), fallbackRequestAt);
+  assert.equal(Number(fallback[columns.indexOf('observedAt')]), fallbackRequestAt + 34);
 });
 
 test('one start sends Space once per confirmed prompt and retries confirmed game over', async () => {
@@ -565,6 +587,7 @@ test('CSV links input to the preceding decision, includes loss and game-over row
   assert.match(csv, /reacquired/);
   assert.equal(gameOver.end, 'game-over');
   assert.equal(gameOver.lastDecisionToEndMs, 400);
+  assert.equal(gameOver.overConfirmationMs, 100);
   assert.equal(gameOver.tail.frameIntervalMs.median, 100);
   assert.equal(gameOver.tail.captureMs.median, 9);
   assert.equal(gameOver.tail.pulses.domHoldMs.median, 30);

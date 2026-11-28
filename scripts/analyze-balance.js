@@ -77,6 +77,10 @@ function span(end, start) {
   return end != null && start != null && end >= start ? end - start : null;
 }
 
+function observationTime(row) {
+  return number(row, 'observedAt') ?? number(row, 't');
+}
+
 function state(row, kind) {
   if (kind === 'pose') {
     const angle = number(row, 'angle');
@@ -90,7 +94,7 @@ function state(row, kind) {
 function transition(first, second, kind) {
   const from = state(first, kind);
   const to = state(second, kind);
-  const dt = span(number(second, 't'), number(first, 't'));
+  const dt = span(observationTime(second), observationTime(first));
   if (from === null || to === null || !dt || dt > maxObservationGapMs ||
       second.tracking === 'reacquired' ||
       (kind === 'pose' && second.poseTracking === 'reacquired') ||
@@ -139,7 +143,7 @@ function inspectPulses(rows, tailStart, tailEnd) {
     const up = number(pulse, 'keyUpEventAt');
     const downSent = number(pulse, 'keyDownSentAt');
     const upAck = number(pulse, 'keyUpAckAt');
-    const observeT = pulse.event === 'session-stop' ? null : number(pulse, 't');
+    const observeT = pulse.event === 'session-stop' ? null : observationTime(pulse);
     result.requestedMs.push(number(source, 'holdMs'));
     result.domHoldMs.push(span(up, down));
     result.commandEnvelopeMs.push(span(upAck, downSent));
@@ -188,6 +192,8 @@ function analyzeRun(id, rows) {
   const firstTrackT = number(decisions[0], 't');
   const lastTrackT = number(lastTracked, 't');
   const end = rows.findLast(row => row.event === 'game-over' || row.event === 'session-stop');
+  const firstOver = rows.find(row => row.screen === 'over');
+  const overDecisionSpan = span(number(end, 'decisionAt'), number(firstOver, 'decisionAt'));
   const start = lastTrackT === null ? Infinity : lastTrackT - tailMs;
   const tail = rows.filter(row => number(row, 't') >= start && number(row, 't') <= lastTrackT);
   const tailDecisions = tail.filter(row => number(row, 'action') !== null);
@@ -267,10 +273,13 @@ function analyzeRun(id, rows) {
     end: end?.event || 'unconfirmed',
     stopReason: end?.stopReason || null,
     lastDecisionToEndMs: end ? span(number(end, 't'), lastTrackT) : null,
+    overConfirmationMs: end?.event === 'game-over'
+      ? overDecisionSpan ?? span(number(end, 't'), number(firstOver, 't')) : null,
     requested: directions(decisions, 'action'),
     reversalBrakes: decisions.filter(row => row.decisionReason === 'reversal-brake').length,
     dampedPulses: decisions.filter(row => number(row, 'unshapedHoldMs') !== null).length,
     captureSources,
+    supersededScreenshots: decisions.filter(row => row.supersededScreenshot === 'true').length,
     decisionIntervalMs: distribution(decisions.map((row, i) =>
       span(number(row, 'decisionAt'), number(decisions[i - 1], 'decisionAt')))),
     holdRequestedMs: distribution(decisions.filter(row => number(row, 'action')).map(row => number(row, 'holdMs'))),

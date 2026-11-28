@@ -37,7 +37,8 @@
     '<option value="pose">머리·몸통 기울기 (시험)</option>',
     '<option value="distance">장거리 · 선제 제동 (시험)</option>',
     '<option value="damped">장거리 · 중심 감쇠 (시험)</option>',
-    '<option value="fast">장거리 · 실시간 관측 (시험)</option></select></div>',
+    '<option value="fast">장거리 · 실시간 관측 (시험)</option>',
+    '<option value="synced">장거리 · 관측 보정 (시험)</option></select></div>',
     '<div class="row"><button id="exportTrace">진단 CSV 내보내기</button></div>',
     '<div class="row"><button id="single">한 판 자동 시작</button>',
     '<button id="continuous">연속 자동 주행</button><button id="stop">정지</button></div>',
@@ -52,10 +53,12 @@
   const modeLabels = {
     head: '머리 위치 기준', pose: '몸통 기울기 시험',
     distance: '장거리 선제 제동 시험', damped: '장거리 중심 감쇠 시험',
-    fast: '장거리 실시간 관측 시험'
+    fast: '장거리 실시간 관측 시험', synced: '장거리 관측 보정 시험'
   };
+  const usesStream = mode => mode === 'fast' || mode === 'synced';
   const createPoseController = mode => policy.create({
-    earlyBrake: mode === 'distance', centerDamping: mode === 'damped' || mode === 'fast'
+    earlyBrake: mode === 'distance',
+    centerDamping: mode === 'damped' || usesStream(mode)
   });
 
   let run;
@@ -232,6 +235,7 @@
       baselineForecast: decision.baselineForecast, poseForecast: decision.poseForecast,
       captureDoneAt: message.captureDoneAt, decisionAt, frameIntervalMs,
       captureSource: message.captureSource,
+      observedAt: message.observedAt, supersededScreenshot: message.supersededScreenshot,
       ...pulse,
       ...(decision.controllerVersion ? diagnostics.decisionFields(decision) : {})
     });
@@ -444,7 +448,7 @@
     s.geometry = current.geometry;
     const previous = { walking: s.walking, round: s.completed + 1, head: !!s.head, pose: !!s.pose?.signal };
     const pulse = takePulse(s, message.input);
-    const result = observe(s, screen, image, Date.now(), capturedAt, message.input || null);
+    const result = observe(s, screen, image, Date.now(), message.observedAt ?? capturedAt, message.input || null);
     const decisionAt = Date.now();
     const focused = !result.action || document.activeElement === current.stage?.element;
     if (previous.walking || s.walking) {
@@ -471,8 +475,9 @@
       if (document.hidden || s.cancelled) sendResponse(stopWith('게임 탭 비활성화'));
       else {
         const { geometry, player } = layout();
-        const stream = s.controlMode === 'fast' && s.walking
-          ? { scrollX: window.scrollX, scrollY: window.scrollY, changedAt: layoutChange }
+        const stream = usesStream(s.controlMode) && s.walking
+          ? { scrollX: window.scrollX, scrollY: window.scrollY, changedAt: layoutChange,
+            confirmOver: s.scene === 'over', alignTimes: s.controlMode === 'synced' }
           : undefined;
         sendResponse({ geometry, player: !!player, stream });
       }
