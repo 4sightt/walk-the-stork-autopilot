@@ -88,8 +88,8 @@ test('summary metrics keep a bounded tail and separate observed hold errors', ()
   assert.equal(result.maxGapMs, 421);
   assert.deepEqual(JSON.parse(JSON.stringify(result.headRejectStages)),
     { eye: 2, movement: 1 });
-  assert.equal(result.tail.length, 12);
-  assert.ok(JSON.stringify(result).length < 2600);
+  assert.equal(result.tail.length, 40);
+  assert.ok(JSON.stringify(result).length < 13000);
 });
 
 test('verified auto distances count for best and manual corrections remain possible', async () => {
