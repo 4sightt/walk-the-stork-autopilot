@@ -23,9 +23,9 @@ Keep the game tab active and the canvas in view. If the panel reports that the g
 
 ## Balance policy
 
-This build uses a fixed balance-control preset: **gain 8, damping 1.1, target center 0.595, input inversion off**. The controller includes velocity estimation, braking-distance prediction, input-response attribution, short reversal suppression and neutral coasting. The game screen coordinates are normalized before they enter the policy.
+This build uses the established fixed controller formulas with a WAFlash-specific visual target: **gain 8, damping 1.1, target center 0.54, input inversion off**. The controller includes velocity estimation, braking-distance prediction, input-response attribution, short reversal suppression and neutral coasting. The game screen coordinates are normalized before they enter the policy.
 
-The target center and input response have **not been calibrated against WAFlash distance outcomes**. Automated start/retry is independent from long-run balance performance.
+The horizontal target is calibrated to the game's ready-pose geometry, **not** optimized against WAFlash distance outcomes. Only the preset target changed; all fixed controller equations remain intact. A different stork graphic or physical response can still require further calibration. Automated start/retry is independent from long-run balance performance.
 
 ## Tests
 
